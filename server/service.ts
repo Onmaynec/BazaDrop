@@ -3,9 +3,9 @@ import {randomBytes,randomInt,randomUUID,scryptSync,timingSafeEqual,createHash} 
 import {mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {HttpException} from '@nestjs/common';
-import {dir,draw,loadCatalog,publicCase,publicItem,mediaKey,allowedMedia} from './catalog';
+import {dir,draw,loadCatalog,publicCase,publicItem,mediaKey,allowedMedia,mediaStatus} from './catalog';
 import {CatalogIndex,pagination} from './catalog-query';
-import type {Catalog,Case,Item,User,Holding,Event,HistoryPage,ActionKind,OperationReceipt} from './types';
+import type {Catalog,Case,Item,User,Holding,Event,HistoryPage,ActionKind,OperationReceipt,AuditEvent,AuditPage,AdminDiagnostics} from './types';
 export const fail=(message:string,status=400):never=>{throw new HttpException(message,status)};
 export const int=(v:any,min:number,max:number):number=>{if(!Number.isSafeInteger(v)||v<min||v>max)fail('Недопустимое целое число');return v};
 const nonempty=(v:any,max:number)=>{if(typeof v!=='string'||!v.trim()||v.length>max)fail('Некорректный текст');return v.trim() as string};
@@ -109,7 +109,7 @@ export class Service {
   const u=await this.one<Row>(tx,'SELECT * FROM users WHERE id=$1',[uid]);
   if(!u)fail('Профиль не найден',404);
   const inv=await tx.query<{id:string;snapshot:Item;created:string}>('SELECT id,snapshot,created FROM inventory WHERE uid=$1 ORDER BY created DESC',[uid]);
-  const events=await tx.query<any>('SELECT id,kind,delta,details,created FROM events WHERE uid=$1 ORDER BY created DESC LIMIT 100',[uid]);
+  const events=await tx.query<any>('SELECT id,kind,delta,details,created FROM events WHERE uid=$1 ORDER BY created DESC,id DESC LIMIT 100',[uid]);
   return {user:this.user(u!),inventory:inv.rows.map(r=>({id:r.id,item:publicItem(r.snapshot),created:r.created})),events:events.rows.map(e=>({...e,delta:Number(e.delta)})),testPrices:this.testPrices}
   })
  }
@@ -201,12 +201,13 @@ export class Service {
    return fail('Неизвестная операция',404)
  }
  async saveCase(u:User,d:any){
-  this.requireOwner(u);const name=nonempty(d.name,80),desc=typeof d.description==='string'?d.description.slice(0,500):'';
+  this.requireOwner(u);if(!d||typeof d!=='object'||Array.isArray(d))fail('Некорректный кейс');const name=nonempty(d.name,80),desc=typeof d.description==='string'?d.description.slice(0,500):'';
   const price=int(d.price,1,MAX);if(!Array.isArray(d.drops)||d.drops.length<2||d.drops.length>100)fail('Нужно 2–100 предметов');
-  const drops=d.drops.map((x:any)=>{const i=this.getItem(x.id);return {group:i.id,variants:[i.id],weight:int(x.weight,1,100000)}});
+  const drops=d.drops.map((x:any)=>{if(!x||typeof x!=='object')fail('Некорректный предмет кейса');const i=this.getItem(x.id);return {group:i.id,variants:[i.id],weight:int(x.weight,1,100000)}});
   if(new Set(drops.map((x:any)=>x.group)).size!==drops.length||drops.reduce((s:number,x:any)=>s+x.weight,0)!==100000)fail('Шансы уникальных предметов должны суммироваться до 100%');
   if(d.id&&(!this.cases.has(d.id)||this.cases.get(d.id)?.official))fail('Оригинальные кейсы нельзя изменять');
-  const c:Case={id:d.id||'custom-'+randomUUID(),name,description:desc,image:d.coverItem?this.getItem(d.coverItem).image:null,price,official:false,active:d.active===true,complete:true,drops,probability:'Авторская таблица'};
+  if(d.coverItem!=null&&!drops.some((x:any)=>x.group===d.coverItem))fail('Обложка должна быть предметом из состава кейса');
+  const c:Case={id:d.id||'custom-'+randomUUID(),name,description:desc,image:d.coverItem?this.getItem(d.coverItem).image:null,coverItem:d.coverItem||null,price,official:false,active:d.active===true,complete:true,drops,probability:'Авторская таблица'};
   await this.db.transaction(async tx=>{await tx.query('INSERT INTO custom_cases VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload',[c.id,JSON.stringify(c)]);await this.log(tx,u.id,'case_saved',0,{case:c.id,active:c.active})});this.cases.set(c.id,c);if(c.image)this.media.set(mediaKey(c.image),c.image);return publicCase(c)
  }
  async testMode(enabled:boolean,actor:string|null){
@@ -214,5 +215,34 @@ export class Service {
   this.testPrices=enabled;return {enabled}
  }
  async block(u:User,login:string,blocked:boolean){this.requireOwner(u);const r=await this.one<Row>(this.db,'SELECT * FROM users WHERE login=$1',[login]);if(!r||r.owner)fail('Нельзя изменить этот профиль');await this.db.transaction(async tx=>{await tx.query('UPDATE users SET blocked=$1 WHERE id=$2',[blocked,r!.id]);if(blocked)await tx.query('DELETE FROM sessions WHERE uid=$1',[r!.id]);await this.log(tx,u.id,'user_block',0,{login,blocked})});return {blocked}}
- async admin(u:User){this.requireOwner(u);const users=await this.db.query<Row>('SELECT * FROM users ORDER BY login');const events=await this.db.query<any>('SELECT id,uid,kind,delta,details,created FROM events ORDER BY created DESC LIMIT 200');const counts=await this.db.query<{kind:string;count:string|number}>('SELECT kind,count(*) AS count FROM events GROUP BY kind ORDER BY kind');const inventory=await this.one<{count:string|number}>(this.db,'SELECT count(*) AS count FROM inventory');return {users:users.rows.map(r=>this.user(r)),events:events.rows.map(e=>({...e,delta:Number(e.delta)})),testPrices:this.testPrices,summary:{inventory:Number(inventory?.count||0),operations:counts.rows.map(x=>({kind:x.kind,count:Number(x.count)}))}}}
+ async audit(u:User,q:Record<string,unknown>):Promise<AuditPage>{
+  this.requireOwner(u);
+  const {offset,limit:requested}=pagination(q),limit=Math.min(50,requested);
+  const kind=q.kind===undefined||q.kind===''?null:q.kind,uid=q.uid===undefined||q.uid===''?null:q.uid;
+  if(kind!==null&&(typeof kind!=='string'||kind.length>40||! /^[a-z_]+$/.test(kind)))fail('Некорректный тип операции');
+  if(uid!==null&&(typeof uid!=='string'||uid.length>80))fail('Некорректный профиль');
+  return this.db.transaction(async tx=>{
+   const where="($1::text IS NULL OR e.kind=$1) AND ($2::text IS NULL OR ($2='system' AND e.uid IS NULL) OR e.uid=$2)";
+   const params=[kind,uid];
+   const total=await this.one<{count:string|number}>(tx,'SELECT count(*) count FROM events e WHERE '+where,params);
+   const entries=await tx.query<AuditEvent>(`SELECT e.id,e.uid,u.login,e.kind,e.delta,e.created,jsonb_strip_nulls(jsonb_build_object('case',e.details->'case','success',e.details->'success','count',e.details->'count','quantity',e.details->'quantity','format',e.details->'format','receipt',e.details->'receipt','winner',e.details->'winner')) AS details FROM events e LEFT JOIN users u ON u.id=e.uid WHERE ${where} ORDER BY e.created DESC,e.id DESC LIMIT $3 OFFSET $4`,[...params,limit,offset]);
+   const kinds=await tx.query<{kind:string}>('SELECT DISTINCT kind FROM events ORDER BY kind');
+   return {total:Number(total?.count||0),offset,limit,events:entries.rows.map(e=>({...e,delta:Number(e.delta)})),kinds:kinds.rows.map(e=>e.kind)}
+  })
+ }
+ async auditDetail(u:User,id:string):Promise<AuditEvent>{
+  this.requireOwner(u);const row=await this.one<AuditEvent>(this.db,'SELECT e.id,e.uid,u.login,e.kind,e.delta,e.details,e.created FROM events e LEFT JOIN users u ON u.id=e.uid WHERE e.id=$1',[id]);
+  if(!row)fail('Операция не найдена',404);return {...row!,delta:Number(row!.delta)}
+ }
+ async diagnostics(u:User):Promise<AdminDiagnostics>{
+  this.requireOwner(u);
+  const [database,media]=await Promise.all([this.db.transaction(async tx=>{
+   const counts=await this.one<Record<string,string|number>>(tx,`SELECT (SELECT count(*) FROM users) profiles,(SELECT count(*) FROM users WHERE blocked) blocked,(SELECT count(*) FROM inventory) inventory,(SELECT count(*) FROM inventory WHERE snapshot->>'price' IS NULL) unpriced,(SELECT count(*) FROM events) events,(SELECT count(*) FROM requests) requests,(SELECT count(*) FROM history_media) AS "historicalImages"`);
+   const held=await tx.query<{item:string;count:string|number}>('SELECT item,count(*) count FROM inventory GROUP BY item');
+   return {profiles:Number(counts!.profiles),blocked:Number(counts!.blocked),inventory:Number(counts!.inventory),unpriced:Number(counts!.unpriced),events:Number(counts!.events),requests:Number(counts!.requests),historicalImages:Number(counts!.historicalImages),absentFromCatalog:held.rows.filter(h=>!this.items.has(h.item)).reduce((total,h)=>total+Number(h.count),0)}
+  }),mediaStatus(this.media)]);
+  const cases=[...this.cases.values()],catalog=this.catalog;
+  return {version:'0.5.0',checkedAt:new Date().toISOString(),testPrices:this.testPrices,catalog:{items:catalog.items.length,prices:catalog.priceCount,official:cases.filter(c=>c.official).length,custom:cases.filter(c=>!c.official).length,drafts:cases.filter(c=>!c.official&&!c.active).length,incomplete:cases.filter(c=>!c.complete).length,importedAt:catalog.importedAt,priceStatus:catalog.priceStatus||'legacy',priceAsOf:catalog.priceAsOf||null,sourceStatus:catalog.sourceStatus||{},nameSources:catalog.nameSources||null},database,media}
+ }
+ async admin(u:User,summaryOnly=false){this.requireOwner(u);const users=await this.db.query<Row>('SELECT * FROM users ORDER BY login');const events=summaryOnly?{rows:[]}:await this.db.query<any>('SELECT id,uid,kind,delta,details,created FROM events ORDER BY created DESC,id DESC LIMIT 200');const counts=await this.db.query<{kind:string;count:string|number}>('SELECT kind,count(*) AS count FROM events GROUP BY kind ORDER BY kind');const inventory=await this.one<{count:string|number}>(this.db,'SELECT count(*) AS count FROM inventory');return {users:users.rows.map(r=>this.user(r)),events:events.rows.map(e=>({...e,delta:Number(e.delta)})),testPrices:this.testPrices,summary:{inventory:Number(inventory?.count||0),operations:counts.rows.map(x=>({kind:x.kind,count:Number(x.count)}))}}}
 }

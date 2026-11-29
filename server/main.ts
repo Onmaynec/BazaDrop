@@ -25,7 +25,7 @@ function limit(key:string,max:number){const now=Date.now(),e=rates.get(key);if(!
 function localAdmin(r:Request){const v=r.headers['x-local-admin'];if(typeof v!=='string'||! /^[a-f0-9]{64}$/.test(v)||!timingSafeEqual(Buffer.from(v),Buffer.from(token)))fail('Требуется локальная консоль',403)}
 @Controller('api')
 class Api {
- @Get('health') health(){return {status:'ok',local:true,version:'0.4.0',catalog:service.catalog.items.length}}
+ @Get('health') health(){return {status:'ok',local:true,version:'0.5.0',catalog:service.catalog.items.length}}
  @Get('catalog') catalog(@Query() q:any){
   const result=service.index.query(q,i=>service.value(i));
   return {...result,items:result.items.map(i=>publicItem(i)),meta:{importedAt:service.catalog.importedAt,priceSource:service.catalog.priceSource,priceCount:service.catalog.priceCount,priceStatus:service.catalog.priceStatus||'legacy',priceAsOf:service.catalog.priceAsOf||null,untranslated:service.catalog.untranslated,nameSources:service.catalog.nameSources||null,testPrices:service.testPrices}}
@@ -63,7 +63,10 @@ class Api {
  @Get('history') async history(@Req() r:Request,@Query() q:any){const u=await service.auth(bearer(r));return service.history(u.id,q)}
  @Get('history/:id') async historyDetail(@Req() r:Request,@Param('id') id:string){const u=await service.auth(bearer(r));return service.historyDetail(u.id,id)}
  @Post('play/:mode') async play(@Req() r:Request,@Param('mode') mode:string,@Body() d:any){const u=await service.auth(bearer(r));const result=await service.act(u,mode,d,typeof r.headers['x-request-id']==='string'?r.headers['x-request-id']:undefined);io.emit('refresh');return {result,state:await service.state(u.id)}}
- @Get('admin') async admin(@Req() r:Request){return service.admin(await service.auth(bearer(r)))}
+ @Get('admin') async admin(@Req() r:Request,@Query('summary') summary:string){return service.admin(await service.auth(bearer(r)),summary==='1')}
+ @Get('admin/audit') async audit(@Req() r:Request,@Query() q:any){return service.audit(await service.auth(bearer(r)),q)}
+ @Get('admin/audit/:id') async auditDetail(@Req() r:Request,@Param('id') id:string){return service.auditDetail(await service.auth(bearer(r)),id)}
+ @Get('admin/diagnostics') async diagnostics(@Req() r:Request){return service.diagnostics(await service.auth(bearer(r)))}
  @Post('admin/cases') async save(@Req() r:Request,@Body() d:any){const c=await service.saveCase(await service.auth(bearer(r)),d);io.emit('refresh');return c}
  @Post('admin/balance') async balance(@Req() r:Request,@Body() d:any){const u=await service.auth(bearer(r));service.requireOwner(u);const result=await service.credit(d.login,d.amount,u.id);io.emit('refresh');return result}
  @Post('admin/block') async block(@Req() r:Request,@Body() d:any){if(typeof d.blocked!=='boolean')fail('Некорректный флаг');return service.block(await service.auth(bearer(r)),d.login,d.blocked)}

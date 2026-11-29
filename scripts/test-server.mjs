@@ -15,6 +15,12 @@ try{
  const holdings=await seed.db.transaction(async tx=>Promise.all(Array.from({length:4},()=>seed.grant(tx,user.id,'a'))));
  await seed.act(user,'upgrade',{ids:[holdings[0].id],target:'c'});
  await seed.act(user,'contract',{ids:holdings.slice(1).map(h=>h.id)});
+ const owner=await seed.register('browser-owner','owner-password-123',true);
+ const inventory=await seed.register('browser-inventory','inventory-password-123');
+ await seed.db.transaction(async tx=>{await seed.grant(tx,inventory.id,'a');await seed.grant(tx,inventory.id,'b')});
+ await seed.testMode(true,owner.id);
+ await seed.db.transaction(async tx=>{await seed.grant(tx,inventory.id,'a-st')});
+ await seed.testMode(false,owner.id);
 }finally{await seed.db.close()}
 const child=spawn(process.execPath,['--import','tsx','server/main.ts'],{env:{...process.env,BAZA_PORT:'8768',BAZA_DATA_DIR:dir},stdio:'inherit'});
 const stop=()=>child.kill('SIGTERM');process.on('SIGTERM',stop);process.on('SIGINT',stop);
