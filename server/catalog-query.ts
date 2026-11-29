@@ -1,7 +1,7 @@
 import type {Item} from './types';
 
 export const normalizeSearch=(value:string)=>value.normalize('NFKC').toLowerCase().replace(/ё/g,'е').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
-const compare=(a:string,b:string)=>a.localeCompare(b,'ru',{numeric:true});
+const compare=new Intl.Collator('ru',{numeric:true}).compare;
 const distinct=(values:string[])=>[...new Set(values.filter(Boolean))].sort(compare);
 const quality=(i:Item)=>i.souvenir?'souvenir':i.stattrak?'stattrak':'normal';
 const pageNumber=(value:unknown,fallback:number,min:number,max:number)=>{
