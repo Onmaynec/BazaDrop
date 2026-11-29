@@ -11,11 +11,22 @@ test('HTTP: запуск, неизвестные цены, повтор опер
  const root=await mkdtemp(join(tmpdir(),'bd-http-'));
  const net=createServer();net.listen(0,'127.0.0.1');await once(net,'listening');const port=(net.address() as any).port;await new Promise<void>(r=>net.close(()=>r()));
  const f=fixture();f.items[4].price=null;f.priceCount--;f.items.push({...f.items[0],id:'a-st',name:'StatTrak™ Тест a',english:'StatTrak™ Test a',stattrak:true,wear:'Прямо с завода',price:300});f.priceCount++;f.cases[0].drops[0].variants.push('a-st');await writeFile(join(root,'catalog.json'),JSON.stringify(f));
- const child=spawn(process.execPath,['--import','tsx','server/main.ts'],{env:{...process.env,BAZA_DATA_DIR:root,BAZA_PORT:String(port),BAZA_OPEN_BROWSER:'0'},stdio:'ignore'});
+ const child=spawn(process.execPath,['--import','tsx','server/main.ts'],{env:{...process.env,BAZA_DATA_DIR:root,BAZA_PORT:String(port),BAZA_OPEN_BROWSER:'0'},stdio:['ignore','pipe','pipe']});
+ let startupLog='',startupError:Error|undefined;
+ const append=(chunk:Buffer)=>{startupLog=(startupLog+chunk.toString('utf8')).slice(-8000)};
+ child.stdout?.on('data',append);child.stderr?.on('data',append);child.on('error',e=>{startupError=e});
  const base='http://127.0.0.1:'+port+'/api/';
  const call=async(path:string,data?:any,headers:Record<string,string>={})=>fetch(base+path,{headers:{...headers,...(data===undefined?{}:{'Content-Type':'application/json'})},...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)})});
  try{
-  let healthy=false;for(let i=0;i<100;i++){if(child.exitCode!==null)throw Error('Сервер завершился');try{if((await call('health')).ok){healthy=true;break}}catch{}await new Promise(r=>setTimeout(r,100))}assert.ok(healthy);
+  // Windows CI может одновременно инициализировать несколько экземпляров WASM PostgreSQL.
+  // Ожидание ограничено дедлайном, а каждый запрос имеет собственный тайм-аут.
+  let healthy=false;const deadline=Date.now()+45_000;
+  while(Date.now()<deadline){
+   if(startupError||child.exitCode!==null||child.signalCode!==null)throw Error('Сервер завершился при запуске: '+(startupError?.message||child.exitCode||child.signalCode)+'\n'+startupLog);
+   try{if((await fetch(base+'health',{signal:AbortSignal.timeout(1500)})).ok){healthy=true;break}}catch{}
+   await new Promise(r=>setTimeout(r,150))
+  }
+  assert.ok(healthy,'HTTP-сервер не готов за 45 секунд:\n'+startupLog);
   assert.equal((await (await call('health')).json()).version,'0.5.0');
   const result=await (await call('catalog?min=0')).json();assert.equal(result.total,6);assert.ok(result.items.some((x:any)=>x.price===null));
   const filtered=await (await call('catalog?quality=stattrak&q=Test&wear='+encodeURIComponent('Прямо с завода'))).json();
