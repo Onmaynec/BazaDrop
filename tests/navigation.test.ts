@@ -54,7 +54,7 @@ test('Приёмка: офлайн-проверка без изменения ф
   const path=join(root,'catalog.json'),env={...process.env,BAZA_DATA_DIR:root},original=JSON.stringify(fixture());
   await writeFile(path,original);
   const r=await run(process.execPath,['scripts/acceptance.mjs','--offline','--json'],{env});
-  const result=JSON.parse(r.stdout);assert.equal(result.version,'0.8.0');
+  const result=JSON.parse(r.stdout);assert.equal(result.version,'0.9.0');
   assert.equal(result.status,'warn');assert.equal(result.checks.find((x:any)=>x.id==='catalog').status,'pass');
   assert.equal(result.checks.find((x:any)=>x.id==='server').status,'skip');
   assert.equal(await readFile(path,'utf8'),original);assert.deepEqual(await readdir(root),['catalog.json']);

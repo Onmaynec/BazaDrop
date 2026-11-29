@@ -4,7 +4,8 @@ import {acquireLock,atomicWrite,snapshotCatalog} from '../lib/storage.mjs';
 import {validateCatalog} from '../lib/catalog-validation.mjs';
 import {allowedMedia} from '../lib/media.mjs';
 import {parsePrices,validPrices,mergePrices} from '../lib/prices.mjs';
-import {loadSource,PRICE_URL,saveSourceReport} from '../lib/source-fetch.mjs';
+import {loadSource,saveSourceReport} from '../lib/source-fetch.mjs';
+import {STEAM_CACHE,readSteamQuotes,mergeSteamPrices} from '../lib/steam-prices.mjs';
 const dir=resolve(process.env.BAZA_DATA_DIR||'.local');
 await mkdir(dir,{recursive:true});
 const release=await acquireLock(dir,'catalog');
@@ -32,9 +33,6 @@ if(file){
  const path=resolve(file.slice(9));rawPrices=JSON.parse(await readFile(path,'utf8'));
  if(!validPrices(rawPrices))throw Error('Переданный файл цен не содержит допустимых рублёвых медианных цен. Снимок не изменён.');
  priceStatus='file';priceAsOf=(await stat(path)).mtime.toISOString();sourceStatus['skinport-rub.json']='file';sourceDetails['skinport-rub.json']={status:'file',checkedAt:new Date().toISOString(),cachedAt:priceAsOf};
-}else{
- rawPrices=await get(PRICE_URL,'skinport-rub.json',false,validPrices);
- if(rawPrices){priceStatus=sourceStatus['skinport-rub.json'];priceAsOf=(await stat(join(dir,'skinport-rub.json'))).mtime.toISOString()}
 }
 let previous=null,previousText=null;
 try{previousText=await readFile(join(dir,'catalog.json'),'utf8');previous=JSON.parse(previousText);validateCatalog(previous)}catch{previous=null;previousText=null}
@@ -78,7 +76,17 @@ const cases=crates.map(c=>{
 });
 const unique=[...new Map(items.map(x=>[x.id,x])).values()];
 const nameSources={snapshot:0,tokens:0,partial:0,original:0};for(const i of unique)nameSources[i.nameSource]++;
-const snapshot=mergePrices({version:1,importedAt:new Date().toISOString(),source:'ByMykel/CSGO-API',priceSource:'Skinport, median_price, RUB',sourceStatus,sourceDetails,untranslated:unique.filter(i=>i.name===i.english).length,nameSources,cases,items:unique},previous,rawPrices?parsePrices(rawPrices):null,priceStatus,priceAsOf,{requireMatch:!!file});
+const structural={version:1,importedAt:new Date().toISOString(),source:'ByMykel/CSGO-API',priceSource:'Skinport, median_price, RUB',sourceStatus,sourceDetails,untranslated:unique.filter(i=>i.name===i.english).length,nameSources,cases,items:unique};
+let steamQuotes=new Map();
+try{steamQuotes=readSteamQuotes(JSON.parse(await readFile(join(dir,STEAM_CACHE),'utf8')))}catch(e){if(e.code!=='ENOENT')console.warn('Кэш Steam недоступен:',e.message)}
+let snapshot;
+if(file){
+ if(previous?.priceSource?.startsWith('Steam Community Market')||steamQuotes.size)throw Error('Импорт Skinport не может перезаписать котировки Steam.');
+ snapshot=mergePrices(structural,previous,parsePrices(rawPrices),priceStatus,priceAsOf,{requireMatch:true});
+}else{
+ snapshot=mergeSteamPrices(structural,previous,steamQuotes,'cached');
+ if(steamQuotes.size){snapshot.sourceStatus[STEAM_CACHE]='cached';snapshot.sourceDetails[STEAM_CACHE]={status:'cached',checkedAt:new Date().toISOString(),cachedAt:snapshot.priceAsOf}}
+}
 const target=join(dir,'catalog.json');
 const verified=validateCatalog(snapshot);
 if(previous&&snapshot.items.length<previous.items.length*0.9)throw Error('Новый каталог потерял более 10% предметов. Старый снимок сохранён.');

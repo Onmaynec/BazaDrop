@@ -1,0 +1,11 @@
+import type {Catalog} from '../server/types';
+export const STEAM_SOURCE:string;
+export const STEAM_CACHE:string;
+export const FRESH_MS:number;
+export type Quote={price:number;asOf:string};
+export function parseSteamRub(value:unknown):number|null;
+export function validDate(value:unknown,now?:number):boolean;
+export function readSteamQuotes(raw:unknown):Map<string,Quote>;
+export function steamSnapshot(quotes:Map<string,Quote>):{source:string;currency:string;metric:string;quotes:{market:string;price:number;asOf:string}[]};
+export function steamMarkets(c:Catalog,scope?:string,caseName?:string):string[];
+export function mergeSteamPrices(c:Catalog,previous:Catalog|null,quotes:Map<string,Quote>,status?:string,options?:{requireMatch?:boolean}):Catalog;

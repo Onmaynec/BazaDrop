@@ -214,10 +214,21 @@ test('Новые рабочие панели: параметры, последо
  const open=page.getByRole('dialog',{name:'Результат открытия'});
  const presentation=open.getByRole('region',{name:'Просмотр сохранённого результата'});
  await expect(presentation).toBeVisible();
+ await expect(presentation.locator('.reel-viewport')).toHaveCount(5);
+ await expect(presentation.locator('.reel-track').first()).toHaveCSS('animation-name','reel-slide');
+ expect(await presentation.locator('.reel-viewport').evaluateAll(els=>els.every(e=>e.getAttribute('data-winner-id')===e.querySelector('[data-stop=true]')?.getAttribute('data-item-id')))).toBeTruthy();
  await presentation.getByRole('button',{name:'Пауза',exact:true}).click();
  const step=await presentation.getByRole('status').innerText();
  await page.waitForTimeout(850);
  await expect(presentation.getByRole('status')).toHaveText(step);
+ const centered=await presentation.locator('.reel-viewport').evaluateAll(els=>els.every(e=>{
+  const track=e.querySelector<HTMLElement>('.reel-track')!,animation=track.getAnimations()[0];
+  if(!animation)return false;
+  animation.currentTime=2399;
+  const target=e.querySelector<HTMLElement>('[data-stop=true]')!.getBoundingClientRect(),viewport=e.getBoundingClientRect();
+  return Math.abs((target.left+target.right)/2-(viewport.left+viewport.right)/2)<2;
+ }));
+ expect(centered).toBeTruthy();
  await presentation.getByRole('button',{name:'Показать итог'}).click();
  await expect(open.getByText('Запись сохранена в базе')).toBeVisible();
  await expect(open.locator('.snapshot-grid .snapshot-card')).toHaveCount(5);

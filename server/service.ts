@@ -56,9 +56,13 @@ export class Service {
  async one<T>(db:DB,q:string,params:any[]=[]):Promise<T|undefined>{return (await db.query<T>(q,params)).rows[0]}
  async log(db:DB,uid:string|null,kind:string,delta=0,details:any={}){await db.query('INSERT INTO events(id,uid,kind,delta,details) VALUES($1,$2,$3,$4,$5)',[randomUUID(),uid,kind,delta,JSON.stringify(details)])}
  user(row:Row):User{return {id:row.id,login:row.login,balance:Number(row.balance),owner:row.owner,blocked:row.blocked}}
- // Values from imported median prices remain intact. Fixture values have no monetary meaning and exist only in opt-in local test mode.
+ // Values from imported reference prices remain intact. Fixture values have no monetary meaning and exist only in opt-in local test mode.
  value(i:Item){return this.testPrices?10000+(parseInt(createHash('sha256').update(i.id).digest('hex').slice(0,6),16)%100000):i.price}
  casePrice(c:Case){return this.testPrices&&c.official?10000:c.price}
+ caseView(c:Case):Case{
+  const variants=[...new Set(c.drops.flatMap(d=>d.variants))];
+  return {...c,price:this.casePrice(c),priceProvider:this.testPrices&&c.official?undefined:c.priceProvider,priceAsOf:this.testPrices&&c.official?null:c.priceAsOf,pricedVariants:variants.filter(id=>{const item=this.items.get(id);return item&&this.value(item)!==null}).length,totalVariants:variants.length};
+ }
  async register(login:any,password:any,owner=false):Promise<User>{
   login=nonempty(login,32).toLowerCase();if(!/^[a-zа-яё0-9_-]{3,32}$/iu.test(login))fail('Логин: 3–32 буквы, цифры, _ или -');
   if(typeof password!=='string'||password.length<10||password.length>128)fail('Пароль: от 10 до 128 символов');
@@ -94,7 +98,7 @@ export class Service {
  }
  getItem(id:any):Item{if(typeof id!=='string'||!this.items.has(id))fail('Предмет не найден');return this.items.get(id)!}
  getCase(id:any):Case{if(typeof id!=='string'||!this.cases.has(id))fail('Кейс не найден');const c=this.cases.get(id)!;if(!c.active||!c.complete||!c.drops.length||c.drops.some(d=>!d.variants.length||d.variants.some(id=>!this.items.has(id))||!Number.isFinite(d.weight)||d.weight<=0))fail('Кейс пока недоступен');return c}
- snapshot(item:Item):Item{return {...item,price:this.value(item),priceOrigin:this.testPrices?'test':item.price===null?'unknown':'market',priceAsOf:this.testPrices||item.price===null?null:item.priceAsOf!==undefined?item.priceAsOf:this.catalog.priceAsOf||this.catalog.importedAt}}
+ snapshot(item:Item):Item{const {priceProvider,...base}=item;return {...base,...(!this.testPrices&&priceProvider?{priceProvider}:{}),price:this.value(item),priceOrigin:this.testPrices?'test':item.price===null?'unknown':'market',priceAsOf:this.testPrices||item.price===null?null:item.priceAsOf!==undefined?item.priceAsOf:this.catalog.priceAsOf||this.catalog.importedAt}}
  async grant(db:DB,uid:string,itemId:string):Promise<Holding>{
   const snapshot=this.snapshot(this.getItem(itemId));const id=randomUUID();await db.query('INSERT INTO inventory(id,uid,item,snapshot) VALUES($1,$2,$3,$4)',[id,uid,itemId,JSON.stringify(snapshot)]);return {id,item:publicItem(snapshot),created:new Date().toISOString()}
  }
@@ -248,7 +252,7 @@ export class Service {
    return {profiles:Number(counts!.profiles),blocked:Number(counts!.blocked),inventory:Number(counts!.inventory),unpriced:Number(counts!.unpriced),events:Number(counts!.events),requests:Number(counts!.requests),historicalImages:Number(counts!.historicalImages),absentFromCatalog:held.rows.filter(h=>!this.items.has(h.item)).reduce((total,h)=>total+Number(h.count),0)}
   }),mediaStatus(this.media),report('catalog-source-report.json'),report('image-cache-report.json')]);
   const cases=[...this.cases.values()],catalog=this.catalog;
-  return {version:'0.8.0',checkedAt:new Date().toISOString(),testPrices:this.testPrices,catalog:{items:catalog.items.length,prices:catalog.priceCount,official:cases.filter(c=>c.official).length,custom:cases.filter(c=>!c.official).length,drafts:cases.filter(c=>!c.official&&!c.active).length,incomplete:cases.filter(c=>!c.complete).length,importedAt:catalog.importedAt,priceStatus:catalog.priceStatus||'legacy',priceAsOf:catalog.priceAsOf||null,sourceStatus:catalog.sourceStatus||{},sourceDetails:catalog.sourceDetails,priceCoverage:catalog.priceCoverage,nameSources:catalog.nameSources||null},database,media,lastSourceReport,lastImageReport}
+  return {version:'0.9.0',checkedAt:new Date().toISOString(),testPrices:this.testPrices,catalog:{items:catalog.items.length,prices:catalog.priceCount,official:cases.filter(c=>c.official).length,custom:cases.filter(c=>!c.official).length,drafts:cases.filter(c=>!c.official&&!c.active).length,incomplete:cases.filter(c=>!c.complete).length,importedAt:catalog.importedAt,priceStatus:catalog.priceStatus||'legacy',priceAsOf:catalog.priceAsOf||null,sourceStatus:catalog.sourceStatus||{},sourceDetails:catalog.sourceDetails,priceCoverage:catalog.priceCoverage,nameSources:catalog.nameSources||null},database,media,lastSourceReport,lastImageReport}
  }
  async admin(u:User,summaryOnly=false){this.requireOwner(u);const users=await this.db.query<Row>('SELECT * FROM users ORDER BY login');const events=summaryOnly?{rows:[]}:await this.db.query<any>('SELECT id,uid,kind,delta,details,created FROM events ORDER BY created DESC,id DESC LIMIT 200');const counts=await this.db.query<{kind:string;count:string|number}>('SELECT kind,count(*) AS count FROM events GROUP BY kind ORDER BY kind');const inventory=await this.one<{count:string|number}>(this.db,'SELECT count(*) AS count FROM inventory');return {users:users.rows.map(r=>this.user(r)),events:events.rows.map(e=>({...e,delta:Number(e.delta)})),testPrices:this.testPrices,summary:{inventory:Number(inventory?.count||0),operations:counts.rows.map(x=>({kind:x.kind,count:Number(x.count)}))}}}
 }

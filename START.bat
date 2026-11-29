@@ -17,6 +17,7 @@ if not exist "%BAZA_DATA_DIR%\catalog.json" (
 call npm run catalog:verify || goto fail
 call npm run build || goto fail
 set "BAZA_OPEN_BROWSER=1"
+if not defined BAZA_STEAM_AUTO set "BAZA_STEAM_AUTO=1"
 call npm start
 if errorlevel 1 goto fail
 exit /b 0

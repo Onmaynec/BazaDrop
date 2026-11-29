@@ -25,7 +25,7 @@ function limit(key:string,max:number){const now=Date.now(),e=rates.get(key);if(!
 function localAdmin(r:Request){const v=r.headers['x-local-admin'];if(typeof v!=='string'||! /^[a-f0-9]{64}$/.test(v)||!timingSafeEqual(Buffer.from(v),Buffer.from(token)))fail('Требуется локальная консоль',403)}
 @Controller('api')
 class Api {
- @Get('health') health(){return {status:'ok',local:true,version:'0.8.0',catalog:service.catalog.items.length}}
+ @Get('health') health(){return {status:'ok',local:true,version:'0.9.0',catalog:service.catalog.items.length}}
  @Get('catalog') catalog(@Query() q:any){
   const result=service.index.query(q,i=>service.value(i));
   return {...result,items:result.items.map(i=>publicItem(service.snapshot(i))),meta:{importedAt:service.catalog.importedAt,priceSource:service.catalog.priceSource,priceCount:service.catalog.priceCount,priceStatus:service.catalog.priceStatus||'legacy',priceAsOf:service.catalog.priceAsOf||null,priceUpdatedAt:service.catalog.priceUpdatedAt,priceCoverage:service.catalog.priceCoverage,untranslated:service.catalog.untranslated,nameSources:service.catalog.nameSources||null,testPrices:service.testPrices}}
@@ -39,11 +39,11 @@ class Api {
   if(!c!.official&&!c!.active){const t=bearer(r);if(!t||!(await service.auth(t).catch(()=>({owner:false}))).owner)fail('Кейс не найден',404)}
   return c!;
  }
- @Get('cases') async cases(@Req() r:Request){const t=bearer(r);const owner=t?await service.auth(t).then(u=>u.owner).catch(()=>false):false;return [...service.cases.values()].filter(c=>c.official||c.active||owner).map(c=>publicCase({...c,price:service.casePrice(c)}))}
+ @Get('cases') async cases(@Req() r:Request){const t=bearer(r);const owner=t?await service.auth(t).then(u=>u.owner).catch(()=>false):false;return [...service.cases.values()].filter(c=>c.official||c.active||owner).map(c=>publicCase(service.caseView(c)))}
  @Get('cases/:id') async detail(@Param('id') id:string,@Req() r:Request){
   const c=await this.visibleCase(id,r);
   const sum=c!.drops.reduce((s,d)=>s+d.weight,0);
-  return {case:publicCase({...c!,price:service.casePrice(c!)}),drops:c!.drops.filter(d=>service.items.has(d.variants[0])).map(d=>{const i=service.getItem(d.variants[0]);return {group:d.group,item:publicItem(service.snapshot(i)),chance:d.weight/sum*100,variants:d.variants.length}})}
+  return {case:publicCase(service.caseView(c!)),drops:c!.drops.filter(d=>service.items.has(d.variants[0])).map(d=>{const i=service.getItem(d.variants[0]);return {group:d.group,item:publicItem(service.snapshot(i)),chance:d.weight/sum*100,variants:d.variants.length}})}
  }
  @Get('cases/:id/variants') async caseVariants(@Param('id') id:string,@Query() q:any,@Req() r:Request){
   const c=await this.visibleCase(id,r),group=c.drops.find(d=>d.group===q.group);
@@ -111,6 +111,15 @@ await app.listen(PORT,'127.0.0.1');await mkdir(dir(),{recursive:true});await wri
 console.log('BAZA DROP · http://127.0.0.1:'+PORT+' · только локальный режим');
 if(process.env.BAZA_OPEN_BROWSER==='1'&&process.platform==='win32')spawn('cmd.exe',['/c','start','','http://127.0.0.1:'+PORT],{detached:true,stdio:'ignore'}).unref();
 let stopping=false;
+// START.bat opts in to a single bounded Steam refresh; never block local UI startup.
+if(process.env.BAZA_STEAM_AUTO==='1'&&!service.testPrices){
+ const steam=spawn(process.execPath,['scripts/import-steam-prices.mjs','--scope=cases','--limit=42'],{stdio:'inherit',windowsHide:true});
+ steam.once('error',e=>console.warn('Steam: фоновый импорт не запущен:',e.message));
+ steam.once('exit',code=>{
+  if(code!==0||stopping)return;
+  void service.reload().then(()=>{if(!stopping)io.emit('refresh')}).catch(e=>console.warn('Steam: перечитывание каталога:',e.message));
+ });
+}
 const stop=async()=>{if(stopping)return;stopping=true;try{
  await new Promise<void>(resolve=>io.close(()=>resolve()));await app?.close().catch(()=>{});await service.db.close();await unlink(join(dir(),'console.token')).catch(()=>{});
  }finally{await release();process.exit(0)}};

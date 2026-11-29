@@ -10,6 +10,7 @@ if(args.some(a=>a!=='--cached'&&!a.startsWith('--prices='))||args.length>1||file
 const release=await acquireLock(root,'catalog'),details={};
 try{
  const target=join(root,'catalog.json'),oldText=await readFile(target,'utf8'),old=JSON.parse(oldText);validateCatalog(old);
+ if(old.priceSource?.startsWith('Steam Community Market'))throw Error('Skinport не может перезаписать котировки Steam. Используйте catalog:prices.');
  let raw,status,asOf;
  if(file){
   const path=resolve(file.slice(9));details['skinport-rub.json']={status:'missing',checkedAt:new Date().toISOString(),cachedAt:null};

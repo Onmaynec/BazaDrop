@@ -39,7 +39,7 @@ export function caseQuote(c:Case|undefined,count:number,balance?:number){
 export function battleQuote(ids:string[],cases:Case[],balance?:number){
  const map=new Map(cases.map(c=>[c.id,c])),rounds=ids.map(id=>map.get(id));
  const total=rounds.some(c=>c?.price==null)?null:rounds.reduce((sum,c)=>sum+c!.price!,0);
- const reason=!ids.length?'Добавь хотя бы один раунд.':ids.length>5?'Допустимо не более пяти раундов.':rounds.some(c=>!c?.complete||!c.active||c.price===null)?'В последовательности есть недоступный кейс. Убери его или обнови каталог.':balance!==undefined&&total!==null&&balance<total?'Недостаточно тестового баланса.':'';
+ const reason=!ids.length?'Добавь хотя бы один раунд.':ids.length>5?'Допустимо не более пяти раундов.':rounds.some(c=>!c?.complete||!c.active||c.price===null||(c.totalVariants!==undefined&&c.pricedVariants!==c.totalVariants))?'В последовательности есть недоступный кейс. Убери его или обнови каталог.':balance!==undefined&&total!==null&&balance<total?'Недостаточно тестового баланса.':'';
  return {rounds,total,reason,ready:!reason}
 }
 export function moveRound<T>(rounds:T[],from:number,to:number):T[]{
@@ -47,7 +47,7 @@ export function moveRound<T>(rounds:T[],from:number,to:number):T[]{
  const copy=rounds.slice();const [entry]=copy.splice(from,1);copy.splice(to,0,entry);return copy
 }
 
-export type ResultData={kind:string;receipt?:OperationReceipt;event?:Event;case?:string;quantity?:number;unitPrice?:number|null;items?:Holding[];item?:Holding|null;inputs?:Item[];target?:Item;success?:boolean;chance?:number;roll?:number;min?:number;max?:number;amount?:number;count?:number;format?:string;scores?:number[];rounds?:{case:string;price?:number|null;items:Item[]}[];winner?:number;active?:boolean;enabled?:boolean;blocked?:boolean;login?:string};
+export type ResultData={kind:string;reelItems?:Item[];receipt?:OperationReceipt;event?:Event;case?:string;quantity?:number;unitPrice?:number|null;items?:Holding[];item?:Holding|null;inputs?:Item[];target?:Item;success?:boolean;chance?:number;roll?:number;min?:number;max?:number;amount?:number;count?:number;format?:string;scores?:number[];rounds?:{case:string;price?:number|null;items:Item[]}[];winner?:number;active?:boolean;enabled?:boolean;blocked?:boolean;login?:string};
 export type Round=NonNullable<ResultData['rounds']>[number];
 export function roundTotals(rounds:Round[],last:number,participants:number):(number|null)[]{
  return Array.from({length:participants},(_,i)=>{

@@ -15,7 +15,7 @@ export function SnapshotCard({item,caption}:{item:Item;caption?:string}){
  return <article className="snapshot-card" style={{'--rarity':/^#[0-9a-f]{6}$/i.test(item.color)?item.color:'#9298a2'} as React.CSSProperties}>
   {caption&&<div className="snapshot-caption">{caption}</div>}
   <Picture src={item.image} alt={item.name}/><div className="snapshot-copy"><small style={{color:item.color}}>{item.rarity}</small><b>{item.name}</b><strong>{item.price===null?'Нет оценки':rub(item.price)}</strong>
-  {item.priceOrigin&&<small>{item.priceOrigin==='test'?'Тестовая оценка':item.priceOrigin==='market'?'Справочный снимок':'Без оценки'}</small>}</div>
+  {item.priceOrigin&&<small>{item.priceOrigin==='test'?'Тестовая оценка':item.priceOrigin==='market'?(item.priceProvider==='steam'?'Снимок Steam Market':'Справочный снимок'):'Без оценки'}</small>}</div>
  </article>;
 }
 function Snapshots({title,items,animate=false}:{title:string;items:Item[];animate?:boolean}){
