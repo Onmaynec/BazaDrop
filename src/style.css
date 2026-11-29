@@ -190,3 +190,20 @@
 @media(max-width:680px){.case-setup{grid-template-columns:minmax(0,1fr)}.case-setup-art{min-height:172px}.case-setup-art img{max-height:135px}.case-setup-body{padding:12px}.mode-control-panel{gap:10px}.mode-slot-grid{gap:4px}.mode-slot{padding:14px 3px 4px;min-height:60px}.mode-slot img{height:33px}.mode-slot small{font-size:8px}.mode-dial{max-width:150px}.mode-dial strong{font-size:23px}.presentation-top{align-items:flex-start;padding:12px;flex-wrap:wrap}.presentation-top button{width:100%;min-height:36px}.presentation-stage{padding:12px}.presentation-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.presentation-single{grid-template-columns:minmax(0,245px)}.presentation-single .snapshot-card img{height:125px}.presentation-controls{padding:10px;flex-wrap:wrap}.presentation-controls .ghost{font-size:12px;padding:7px 9px}.mode-panel-title h2{font-size:18px}.round-actions .ghost{width:28px}}
 @media(max-width:370px){.battle-sequence .battle-round-filled{grid-template-columns:21px 35px minmax(0,1fr)}.round-actions{grid-column:2/-1}.mode-dial strong{font-size:19px}.quantity-line>div{gap:3px}.quantity-line .chip{min-width:31px;padding:7px 8px}}
 @media(prefers-reduced-motion:reduce){.presentation-stage{animation:none!important}}
+
+/* 0.8 / Локальное подключение, восстановление и навигация */
+.skip-link{position:fixed;top:8px;left:8px;z-index:60;transform:translateY(-150%);padding:10px 14px;color:var(--text);background:#22252c;border:2px solid var(--orange);border-radius:4px}
+.skip-link:focus{transform:none}
+#main-content:focus{outline:none}
+.connection-strip{display:flex;align-items:center;gap:10px;margin:0 0 13px;padding:9px 11px;background:#17191f;border:1px solid var(--line);border-left:2px solid #616773;border-radius:5px;min-width:0}
+.connection-dot{flex:0 0 8px;height:8px;border-radius:50%;background:#d4ac70}
+.connection-ready{border-left-color:#4e9b78}.connection-ready .connection-dot{background:var(--green)}
+.connection-offline{border-left-color:#ba5b51;background:#251e21}.connection-offline .connection-dot{background:#ff7667}
+.connection-copy{display:grid;gap:4px;min-width:0;flex:1;overflow-wrap:anywhere}
+.connection-copy b{font-size:12px;color:#eaebee}.connection-copy small{font-size:11px;color:#acaeb7;line-height:1.45}
+.connection-strip .ghost{min-height:32px;font-size:11px;white-space:nowrap;padding:7px 10px}
+.recovery-panel{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:15px;margin-bottom:15px;background:linear-gradient(135deg,#2b2528,#1b1d23);border:1px solid #856251;border-left:3px solid #dd9f74;border-radius:5px}
+.recovery-content{min-width:0;flex:1;overflow-wrap:anywhere}
+.recovery-content h2{font-size:17px;margin:5px 0 8px}.recovery-content p{font-size:12px;margin:5px 0;color:#c3c3cc}.recovery-content code{font-size:11px;line-height:1.3;color:#e3baa2}
+.recovery-actions{display:grid;gap:7px}.recovery-actions button{font-size:12px;min-height:38px}
+@media(max-width:680px){.connection-strip{flex-wrap:wrap;gap:8px}.connection-strip .ghost{margin-left:18px}.recovery-panel{flex-direction:column;padding:12px}.recovery-actions{width:100%;grid-template-columns:1fr}}

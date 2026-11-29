@@ -26,6 +26,8 @@ try{
  await seed.testMode(false,owner.id);
  const motion=await seed.register('browser-motion','motion-password-123');
  await seed.credit(motion.login,10000);
+ const recovery=await seed.register('browser-recovery','recovery-password-123');
+ await seed.credit(recovery.login,1000);
  await seed.db.transaction(async tx=>{for(let i=0;i<6;i++)await seed.grant(tx,motion.id,'a')});
 }finally{await seed.db.close()}
 const child=spawn(process.execPath,['--import','tsx','server/main.ts'],{env:{...process.env,BAZA_PORT:'8768',BAZA_DATA_DIR:dir},stdio:'inherit'});

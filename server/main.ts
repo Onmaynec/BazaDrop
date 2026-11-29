@@ -25,7 +25,7 @@ function limit(key:string,max:number){const now=Date.now(),e=rates.get(key);if(!
 function localAdmin(r:Request){const v=r.headers['x-local-admin'];if(typeof v!=='string'||! /^[a-f0-9]{64}$/.test(v)||!timingSafeEqual(Buffer.from(v),Buffer.from(token)))fail('Требуется локальная консоль',403)}
 @Controller('api')
 class Api {
- @Get('health') health(){return {status:'ok',local:true,version:'0.7.0',catalog:service.catalog.items.length}}
+ @Get('health') health(){return {status:'ok',local:true,version:'0.8.0',catalog:service.catalog.items.length}}
  @Get('catalog') catalog(@Query() q:any){
   const result=service.index.query(q,i=>service.value(i));
   return {...result,items:result.items.map(i=>publicItem(service.snapshot(i))),meta:{importedAt:service.catalog.importedAt,priceSource:service.catalog.priceSource,priceCount:service.catalog.priceCount,priceStatus:service.catalog.priceStatus||'legacy',priceAsOf:service.catalog.priceAsOf||null,priceUpdatedAt:service.catalog.priceUpdatedAt,priceCoverage:service.catalog.priceCoverage,untranslated:service.catalog.untranslated,nameSources:service.catalog.nameSources||null,testPrices:service.testPrices}}
@@ -62,6 +62,10 @@ class Api {
  @Get('state') async state(@Req() r:Request){const u=await service.auth(bearer(r));return service.state(u.id)}
  @Get('history') async history(@Req() r:Request,@Query() q:any){const u=await service.auth(bearer(r));return service.history(u.id,q)}
  @Get('history/:id') async historyDetail(@Req() r:Request,@Param('id') id:string){const u=await service.auth(bearer(r));return service.historyDetail(u.id,id)}
+ @Get('play/status/:requestId') async playStatus(@Req() r:Request,@Param('requestId') requestId:string){
+  const u=await service.auth(bearer(r)),result=await service.operationStatus(u,requestId);
+  return result.found?{...result,state:await service.state(u.id)}:result
+ }
  @Post('play/:mode') async play(@Req() r:Request,@Param('mode') mode:string,@Body() d:any){const u=await service.auth(bearer(r));const result=await service.act(u,mode,d,typeof r.headers['x-request-id']==='string'?r.headers['x-request-id']:undefined);io.emit('refresh');return {result,state:await service.state(u.id)}}
  @Get('admin') async admin(@Req() r:Request,@Query('summary') summary:string){return service.admin(await service.auth(bearer(r)),summary==='1')}
  @Get('admin/audit') async audit(@Req() r:Request,@Query() q:any){return service.audit(await service.auth(bearer(r)),q)}

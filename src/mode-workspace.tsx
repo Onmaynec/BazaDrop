@@ -23,38 +23,38 @@ export function ChanceDial({chance}:{chance:number}){
   <div><strong>{p.toFixed(2)}%</strong><small>Вероятность</small></div>
  </div>
 }
-export function CaseSetup({c,count,onCount,balance,pending,fast,onFast,onSubmit}:{c:Case;count:number;onCount:(n:number)=>void;balance?:number;pending:boolean;fast:boolean;onFast:(v:boolean)=>void;onSubmit:()=>void}){
+export function CaseSetup({c,count,onCount,balance,pending,blockedReason,fast,onFast,onSubmit}:{c:Case;count:number;onCount:(n:number)=>void;balance?:number;pending:boolean;blockedReason?:string;fast:boolean;onFast:(v:boolean)=>void;onSubmit:()=>void}){
  const q=caseQuote(c,count,balance);
  return <section className="case-setup">
   <div className="case-setup-art"><span className="eyebrow">BD / CASE LAB</span><div className="case-crosshair" aria-hidden="true"/><Picture src={c.image} alt={c.name}/><span className="case-setup-code">{c.official?'CS2 / ОФИЦИАЛЬНЫЙ':'BAZA / АВТОРСКИЙ'}</span></div>
   <div className="case-setup-body"><span className="eyebrow">{c.official?'ОФИЦИАЛЬНЫЙ КЕЙС CS2':'АВТОРСКИЙ КЕЙС'}</span><h2>{c.name}</h2><p>{c.probability}</p>
    <div className="mode-metrics"><Metric label="Один кейс">{rub(c.price)}</Metric><Metric label="Всего">{rub(q.total)}</Metric></div>
    <div className="quantity-line"><span>Количество</span><div role="group" aria-label="Количество кейсов">{[1,2,3,4,5].map(n=><button className={'chip '+(count===n?'active':'')} key={n} aria-pressed={count===n} disabled={pending} onClick={()=>onCount(n)}>{n}</button>)}</div></div>
-   <MotionControl fast={fast} onChange={onFast}/><ModeStatus reason={q.reason} pending={pending}/>
-   <button className="primary full" disabled={pending||!q.ready} onClick={onSubmit}>Открыть · {rub(q.total)}</button>
+   <MotionControl fast={fast} onChange={onFast}/><ModeStatus reason={blockedReason||q.reason} pending={pending}/>
+   <button className="primary full" disabled={pending||!!blockedReason||!q.ready} onClick={onSubmit}>Открыть · {rub(q.total)}</button>
   </div>
  </section>
 }
-export function UpgradeSetup({selection,target,pending,fast,onFast,onSubmit}:{selection:Holding[];target:Item|null;pending:boolean;fast:boolean;onFast:(v:boolean)=>void;onSubmit:()=>void}){
+export function UpgradeSetup({selection,target,pending,blockedReason,fast,onFast,onSubmit}:{selection:Holding[];target:Item|null;pending:boolean;blockedReason?:string;fast:boolean;onFast:(v:boolean)=>void;onSubmit:()=>void}){
  const q=upgradeQuote(selection,target);
  return <section className="panel mode-control-panel"><div className="mode-panel-title"><div><span className="eyebrow">02 / КОНФИГУРАЦИЯ</span><h2>Целевой предмет</h2></div><small>ЛОКАЛЬНАЯ МОДЕЛЬ</small></div>
   <div className="mode-slot-grid source-slots">{Array.from({length:5},(_,i)=><Slot key={i} index={i} item={selection[i]?.item}/>)}</div>
   <div className="upgrade-display"><ChanceDial chance={q.chance}/><div className="upgrade-target" style={{'--slot-color':target?rarityColor(target.color):'#57606b'} as React.CSSProperties}>{target?<><Picture src={target.image} alt={target.name}/><small>{target.rarity}</small><b>{target.name}</b><strong>{rub(target.price)}</strong></>:<><span aria-hidden="true">◎</span><small>Цель не выбрана</small></>}</div></div>
   <div className="mode-metrics"><Metric label="Исходные предметы">{rub(q.total)}</Metric><Metric label="Цена цели">{rub(q.price)}</Metric></div>
-  <MotionControl fast={fast} onChange={onFast}/><ModeStatus reason={q.reason} pending={pending}/><button className="primary full" disabled={!q.ready||pending} onClick={onSubmit}>Запустить симуляцию</button>
+  <MotionControl fast={fast} onChange={onFast}/><ModeStatus reason={blockedReason||q.reason} pending={pending}/><button className="primary full" disabled={!q.ready||pending||!!blockedReason} onClick={onSubmit}>Запустить симуляцию</button>
  </section>
 }
-export function ContractSetup({selection,pending,fast,onFast,onSubmit}:{selection:Holding[];pending:boolean;fast:boolean;onFast:(v:boolean)=>void;onSubmit:()=>void}){
+export function ContractSetup({selection,pending,blockedReason,fast,onFast,onSubmit}:{selection:Holding[];pending:boolean;blockedReason?:string;fast:boolean;onFast:(v:boolean)=>void;onSubmit:()=>void}){
  const q=contractQuote(selection);
  return <section className="panel mode-control-panel"><div className="mode-panel-title"><div><span className="eyebrow">02 / СБОРКА</span><h2>Условия симуляции</h2></div><small>{selection.length} / 10</small></div>
   <div className="mode-slot-grid contract-mode-slots">{Array.from({length:10},(_,i)=><Slot key={i} index={i} item={selection[i]?.item} required={i<3}/>)}</div>
   <p className="muted mode-hint">Три обязательных слота и до семи дополнительных.</p>
   <div className="mode-metrics"><Metric label="Суммарная оценка">{rub(q.total)}</Metric><Metric label="Диапазон результата">{rub(q.min)} — {rub(q.max)}</Metric></div>
-  <MotionControl fast={fast} onChange={onFast}/><ModeStatus reason={q.reason} pending={pending}/><button className="primary full" disabled={!q.ready||pending} onClick={onSubmit}>Создать контракт</button>
+  <MotionControl fast={fast} onChange={onFast}/><ModeStatus reason={blockedReason||q.reason} pending={pending}/><button className="primary full" disabled={!q.ready||pending||!!blockedReason} onClick={onSubmit}>Создать контракт</button>
   <p className="muted mode-hint">Выбор результата выполняется сервером. Это локальная модель, не обменный контракт Steam.</p>
  </section>
 }
-export function BattleSetup({cases,sequence,onSequence,format,onFormat,balance,pending,fast,onFast,onSubmit}:{cases:Case[];sequence:string[];onSequence:(v:string[])=>void;format:string;onFormat:(v:string)=>void;balance?:number;pending:boolean;fast:boolean;onFast:(v:boolean)=>void;onSubmit:()=>void}){
+export function BattleSetup({cases,sequence,onSequence,format,onFormat,balance,pending,blockedReason,fast,onFast,onSubmit}:{cases:Case[];sequence:string[];onSequence:(v:string[])=>void;format:string;onFormat:(v:string)=>void;balance?:number;pending:boolean;blockedReason?:string;fast:boolean;onFast:(v:boolean)=>void;onSubmit:()=>void}){
  const [query,setQuery]=useState('');
  const q=battleQuote(sequence,cases,balance),f=battleFormats.find(f=>f.id===format)||battleFormats[0];
  const available=cases.filter(c=>c.complete&&c.active&&c.price!==null&&c.name.toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru')));
@@ -64,7 +64,7 @@ export function BattleSetup({cases,sequence,onSequence,format,onFormat,balance,p
   <div className="mode-panel-title"><div><span className="eyebrow">02 / РАУНДЫ</span><h2>Последовательность</h2></div><small>{sequence.length} / 5</small></div>
   <ol className="battle-sequence" aria-label="Последовательность раундов">{Array.from({length:5},(_,i)=>{const c=q.rounds[i];return <li key={i} className={i<sequence.length?'battle-round-filled':''}><span className="round-number">{String(i+1).padStart(2,'0')}</span>{i<sequence.length?<><Picture src={c?.image} alt=""/><div className="round-copy"><b>{c?.name||'Недоступный кейс'}</b><small>{rub(c?.price)}</small></div><div className="round-actions"><button className="ghost" aria-label={'Переместить раунд '+(i+1)+' вверх'} disabled={pending||i===0} onClick={()=>onSequence(moveRound(sequence,i,i-1))}>↑</button><button className="ghost" aria-label={'Переместить раунд '+(i+1)+' вниз'} disabled={pending||i===sequence.length-1} onClick={()=>onSequence(moveRound(sequence,i,i+1))}>↓</button><button className="ghost" aria-label={'Удалить раунд '+(i+1)} disabled={pending} onClick={()=>onSequence(sequence.filter((_,n)=>n!==i))}>×</button></div></>:<span className="round-copy muted">Свободный раунд</span>}</li>})}</ol>
   <div className="mode-metrics"><Metric label="Всего раундов">{sequence.length}</Metric><Metric label="Стоимость">{rub(q.total)}</Metric></div>
-  <MotionControl fast={fast} onChange={onFast}/><ModeStatus reason={q.reason} pending={pending}/><button className="primary full" disabled={pending||!q.ready} onClick={onSubmit}>Начать батл с ботами</button>
+  <MotionControl fast={fast} onChange={onFast}/><ModeStatus reason={blockedReason||q.reason} pending={pending}/><button className="primary full" disabled={pending||!!blockedReason||!q.ready} onClick={onSubmit}>Начать батл с ботами</button>
   <p className="muted mode-hint">При запуске сервер дополнительно проверяет наличие оценок всех вариантов и состояние кейсов.</p>
  </section><section className="panel battle-catalog"><div className="mode-panel-title"><div><span className="eyebrow">03 / КАТАЛОГ</span><h2>Добавить раунд</h2></div><small>{available.length} доступно</small></div>
   <label className="battle-search">Поиск кейса<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Название кейса…" aria-label="Поиск кейса для батла"/></label>

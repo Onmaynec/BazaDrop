@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {spawn} from 'node:child_process';
+import {spawn,execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 import {once} from 'node:events';
 import {createServer} from 'node:net';
 import {fixture} from './fixture';
@@ -27,7 +28,7 @@ test('HTTP: запуск, неизвестные цены, повтор опер
    await new Promise(r=>setTimeout(r,150))
   }
   assert.ok(healthy,'HTTP-сервер не готов за 45 секунд:\n'+startupLog);
-  assert.equal((await (await call('health')).json()).version,'0.7.0');
+  assert.equal((await (await call('health')).json()).version,'0.8.0');
   const result=await (await call('catalog?min=0')).json();assert.equal(result.total,6);assert.ok(result.items.some((x:any)=>x.price===null));
   const filtered=await (await call('catalog?quality=stattrak&q=Test&wear='+encodeURIComponent('Прямо с завода'))).json();
   assert.equal(filtered.total,1);assert.equal(filtered.items[0].id,'a-st');assert.ok(filtered.wears.includes('Прямо с завода'));
@@ -51,7 +52,15 @@ test('HTTP: запуск, неизвестные цены, повтор опер
   assert.equal((await call(draftPath,undefined,{Authorization:'Bearer invalid'})).status,404);
   assert.equal((await (await call(draftPath,undefined,ownerAuth)).json()).total,1);
   const payload={case:'case-test',quantity:1},head={...auth,'X-Request-Id':'http-request-abcdefgh'};
-  const a=await (await call('play/open',payload,head)).json(),b=await (await call('play/open',payload,head)).json();
+  const statusPath='play/status/'+head['X-Request-Id'];
+  assert.equal((await call(statusPath)).status,401);
+  assert.equal((await call('play/status/short',undefined,auth)).status,400);
+  assert.deepEqual(await (await call(statusPath,undefined,auth)).json(),{found:false});
+  const a=await (await call('play/open',payload,head)).json();
+  const status=await (await call(statusPath,undefined,auth)).json();
+  assert.equal(status.found,true);assert.deepEqual(status.result,a.result);assert.equal(status.state.user.balance,900);
+  assert.deepEqual(await (await call(statusPath,undefined,ownerAuth)).json(),{found:false});
+  const b=await (await call('play/open',payload,head)).json();
   assert.deepEqual(a.result,b.result);assert.equal(b.state.user.balance,900);assert.equal(b.state.inventory.length,1);
   assert.equal(a.result.receipt.balanceBefore,1000);assert.equal(a.result.receipt.balanceAfter,900);
   assert.equal((await call('history')).status,401);
@@ -64,12 +73,15 @@ test('HTTP: запуск, неизвестные цены, повтор опер
   assert.equal((await call('admin/diagnostics')).status,401);
   assert.equal((await call('admin/diagnostics',undefined,auth)).status,403);
   const diagnostics=await (await call('admin/diagnostics',undefined,ownerAuth)).json();
-  assert.equal(diagnostics.version,'0.7.0');assert.equal(diagnostics.catalog.items,6);assert.equal(diagnostics.database.inventory,1);
+  assert.equal(diagnostics.version,'0.8.0');assert.equal(diagnostics.catalog.items,6);assert.equal(diagnostics.database.inventory,1);
   assert.equal((await call('admin/audit',undefined,auth)).status,403);
   const audit=await (await call('admin/audit?kind=open',undefined,ownerAuth)).json();assert.equal(audit.total,1);assert.equal(audit.events[0].login,'http-test');
   const auditPath='admin/audit/'+a.result.receipt.id;
   assert.equal((await call(auditPath,undefined,auth)).status,403);
   assert.deepEqual((await (await call(auditPath,undefined,ownerAuth)).json()).details,a.result);
   assert.equal((await call('play/open',{...payload,quantity:2},head)).status,409);
+  const acceptance=JSON.parse((await promisify(execFile)(process.execPath,['scripts/acceptance.mjs','--json'],{env:{...process.env,BAZA_DATA_DIR:root,BAZA_PORT:String(port)}})).stdout);
+  assert.equal(acceptance.checks.find((x:any)=>x.id==='server').status,'pass');
+  assert.equal(acceptance.checks.find((x:any)=>x.id==='catalog').details.items,6);
  }finally{child.kill('SIGTERM');await Promise.race([once(child,'exit'),new Promise(r=>setTimeout(r,3000))]);if(child.exitCode===null)child.kill('SIGKILL');await rm(root,{recursive:true,force:true});await rm(root+'.database.lock',{force:true})}
 });

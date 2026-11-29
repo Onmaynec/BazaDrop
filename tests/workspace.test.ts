@@ -66,7 +66,7 @@ test('Владелец: диагностика, аудит с фильтрами
   await s.db.transaction(async tx=>{await s.grant(tx,user.id,'a');await s.grant(tx,user.id,'b')});
   await s.testMode(true,null);await s.testMode(false,null);
   await s.credit(user.login,1000);const open=await s.act(user,'open',{case:'case-test',quantity:1},'workspace-open-001');
-  const d=await s.diagnostics(owner);assert.equal(d.version,'0.7.0');assert.equal(d.catalog.official,1);assert.equal(d.catalog.custom,1);assert.equal(d.catalog.drafts,1);assert.equal(d.database.inventory,3);assert.ok(d.database.unpriced>=1);assert.equal(d.database.requests,1);
+  const d=await s.diagnostics(owner);assert.equal(d.version,'0.8.0');assert.equal(d.catalog.official,1);assert.equal(d.catalog.custom,1);assert.equal(d.catalog.drafts,1);assert.equal(d.database.inventory,3);assert.ok(d.database.unpriced>=1);assert.equal(d.database.requests,1);
   const page=await s.audit(owner,{uid:user.id,kind:'open',limit:1});
   assert.equal(page.total,1);assert.equal(page.events[0].login,user.login);assert.equal(page.events[0].id,open.receipt!.id);
   assert.ok(!('items' in page.events[0].details));
