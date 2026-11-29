@@ -25,7 +25,7 @@ function limit(key:string,max:number){const now=Date.now(),e=rates.get(key);if(!
 function localAdmin(r:Request){const v=r.headers['x-local-admin'];if(typeof v!=='string'||! /^[a-f0-9]{64}$/.test(v)||!timingSafeEqual(Buffer.from(v),Buffer.from(token)))fail('Требуется локальная консоль',403)}
 @Controller('api')
 class Api {
- @Get('health') health(){return {status:'ok',local:true,version:'0.6.0',catalog:service.catalog.items.length}}
+ @Get('health') health(){return {status:'ok',local:true,version:'0.7.0',catalog:service.catalog.items.length}}
  @Get('catalog') catalog(@Query() q:any){
   const result=service.index.query(q,i=>service.value(i));
   return {...result,items:result.items.map(i=>publicItem(service.snapshot(i))),meta:{importedAt:service.catalog.importedAt,priceSource:service.catalog.priceSource,priceCount:service.catalog.priceCount,priceStatus:service.catalog.priceStatus||'legacy',priceAsOf:service.catalog.priceAsOf||null,priceUpdatedAt:service.catalog.priceUpdatedAt,priceCoverage:service.catalog.priceCoverage,untranslated:service.catalog.untranslated,nameSources:service.catalog.nameSources||null,testPrices:service.testPrices}}

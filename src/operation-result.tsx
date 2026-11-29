@@ -1,6 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import {Picture} from './item-inspector';
-import type {Event,Holding,Item,OperationReceipt,HistoryPage} from '../server/types';
+import type {Event,Item,HistoryPage} from '../server/types';
+import {roundTotals,type ResultData} from './mode-model';
 
 export const operationLabels:Record<string,string>={open:'Открытие кейса',sell:'Обмен на тестовый баланс',upgrade:'Апгрейд',contract:'Контракт',battle:'Кейс-батл',admin_balance:'Корректировка баланса',register:'Регистрация',owner_created:'Создание владельца',case_saved:'Сохранение кейса',test_prices:'Тестовые цены',user_block:'Изменение блокировки'};
 const currency=new Intl.NumberFormat('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -8,9 +9,9 @@ const rub=(n?:number|null)=>typeof n==='number'&&Number.isFinite(n)?currency.for
 const signed=(n:number)=>(n>0?'+':'')+rub(n);
 const date=(v:string)=>new Date(v).toLocaleString('ru-RU');
 const player=(i:number)=>i===0?'Ты':'Бот '+i;
-type ResultData={kind:string;receipt?:OperationReceipt;event?:Event;case?:string;quantity?:number;unitPrice?:number|null;items?:Holding[];item?:Holding|null;inputs?:Item[];target?:Item;success?:boolean;chance?:number;roll?:number;min?:number;max?:number;amount?:number;count?:number;format?:string;scores?:number[];rounds?:{case:string;price?:number|null;items:Item[]}[];winner?:number;active?:boolean;enabled?:boolean;blocked?:boolean;login?:string};
+
 function Value({label,value}:{label:string;value:React.ReactNode}){return <div className="receipt-value"><small>{label}</small><strong>{value}</strong></div>}
-function SnapshotCard({item,caption}:{item:Item;caption?:string}){
+export function SnapshotCard({item,caption}:{item:Item;caption?:string}){
  return <article className="snapshot-card" style={{'--rarity':/^#[0-9a-f]{6}$/i.test(item.color)?item.color:'#9298a2'} as React.CSSProperties}>
   {caption&&<div className="snapshot-caption">{caption}</div>}
   <Picture src={item.image} alt={item.name}/><div className="snapshot-copy"><small style={{color:item.color}}>{item.rarity}</small><b>{item.name}</b><strong>{item.price===null?'Нет оценки':rub(item.price)}</strong>
@@ -24,14 +25,15 @@ function BattleReport({data}:{data:ResultData}){
  const [round,setRound]=useState(0);
  const scores=data.scores||[],rounds=data.rounds||[],team=data.format==='2v2',winner=data.winner;
  const groups=team?[[0,1],[2,3]]:scores.map((_,i)=>[i]);
- const selected=rounds[Math.min(round,Math.max(0,rounds.length-1))];
+ const current=Math.min(round,Math.max(0,rounds.length-1)),selected=rounds[current];
+ const accumulated=selected?roundTotals(rounds,current,selected.items.length):[];
  return <section className="result-section">
   <div className="section-title"><h3>Сводка батла · {data.format}</h3><small>{rounds.length} раундов</small></div>
   <div className="battle-scoreboard">{groups.map((indices,i)=><div className={'score-team '+(winner===i?'score-winner':'')} key={i}><div className="score-title"><b>{team?(i===0?'Твоя команда':'Команда ботов'):player(i)}</b>{winner===i&&<span className="score-label">Победитель</span>}</div>
     {indices.map(n=><div key={n} className="score-participant"><span>{player(n)}</span><b>{rub(scores[n])}</b></div>)}
     {team&&<div className="score-participant score-total"><span>Сумма команды</span><b>{rub(indices.reduce((s,n)=>s+(scores[n]||0),0))}</b></div>}</div>)}</div>
   {rounds.length>0&&<><div className="section-title"><h3>Результаты раундов</h3></div><div className="round-nav" role="group" aria-label="Раунды">{rounds.map((_,i)=><button className={'chip '+(round===i?'active':'')} key={i} aria-pressed={round===i} onClick={()=>setRound(i)}>Раунд {i+1}</button>)}</div>
-    {selected&&<div className="round-report"><div className="section-title"><h3>{selected.case}</h3>{selected.price!=null&&<small>{rub(selected.price)}</small>}</div><div className="snapshot-grid">{selected.items.map((item,i)=><SnapshotCard key={i} item={item} caption={player(i)+(team?' / команда '+(i<2?1:2):'')}/>)}</div></div>}</>}
+    {selected&&<div className="round-report"><div className="section-title"><h3>{selected.case}</h3>{selected.price!=null&&<small>{rub(selected.price)}</small>}</div><div className="snapshot-grid">{selected.items.map((item,i)=><div key={i}><SnapshotCard item={item} caption={player(i)+(team?' / команда '+(i<2?1:2):'')}/><div className="presentation-total"><small>Сумма до раунда {current+1}</small><b>{rub(accumulated[i])}</b></div></div>)}</div></div>}</>}
  </section>
 }
 export function OperationResult({data,animate=false}:{data:ResultData;animate?:boolean}){
