@@ -1,6 +1,6 @@
 import {PGlite} from '@electric-sql/pglite';
 import {randomBytes,randomInt,randomUUID,scryptSync,timingSafeEqual,createHash} from 'node:crypto';
-import {mkdir} from 'node:fs/promises';
+import {mkdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {HttpException} from '@nestjs/common';
 import {dir,draw,loadCatalog,publicCase,publicItem,mediaKey,allowedMedia,mediaStatus} from './catalog';
@@ -94,7 +94,7 @@ export class Service {
  }
  getItem(id:any):Item{if(typeof id!=='string'||!this.items.has(id))fail('Предмет не найден');return this.items.get(id)!}
  getCase(id:any):Case{if(typeof id!=='string'||!this.cases.has(id))fail('Кейс не найден');const c=this.cases.get(id)!;if(!c.active||!c.complete||!c.drops.length||c.drops.some(d=>!d.variants.length||d.variants.some(id=>!this.items.has(id))||!Number.isFinite(d.weight)||d.weight<=0))fail('Кейс пока недоступен');return c}
- snapshot(item:Item):Item{return {...item,price:this.value(item),priceOrigin:this.testPrices?'test':item.price===null?'unknown':'market',priceAsOf:this.testPrices?null:this.catalog.priceAsOf||this.catalog.importedAt}}
+ snapshot(item:Item):Item{return {...item,price:this.value(item),priceOrigin:this.testPrices?'test':item.price===null?'unknown':'market',priceAsOf:this.testPrices||item.price===null?null:item.priceAsOf!==undefined?item.priceAsOf:this.catalog.priceAsOf||this.catalog.importedAt}}
  async grant(db:DB,uid:string,itemId:string):Promise<Holding>{
   const snapshot=this.snapshot(this.getItem(itemId));const id=randomUUID();await db.query('INSERT INTO inventory(id,uid,item,snapshot) VALUES($1,$2,$3,$4)',[id,uid,itemId,JSON.stringify(snapshot)]);return {id,item:publicItem(snapshot),created:new Date().toISOString()}
  }
@@ -236,13 +236,14 @@ export class Service {
  }
  async diagnostics(u:User):Promise<AdminDiagnostics>{
   this.requireOwner(u);
-  const [database,media]=await Promise.all([this.db.transaction(async tx=>{
+  const report=async (name:string)=>{try{return JSON.parse(await readFile(join(dir(),name),'utf8'))}catch{return null}};
+  const [database,media,lastSourceReport,lastImageReport]=await Promise.all([this.db.transaction(async tx=>{
    const counts=await this.one<Record<string,string|number>>(tx,`SELECT (SELECT count(*) FROM users) profiles,(SELECT count(*) FROM users WHERE blocked) blocked,(SELECT count(*) FROM inventory) inventory,(SELECT count(*) FROM inventory WHERE snapshot->>'price' IS NULL) unpriced,(SELECT count(*) FROM events) events,(SELECT count(*) FROM requests) requests,(SELECT count(*) FROM history_media) AS "historicalImages"`);
    const held=await tx.query<{item:string;count:string|number}>('SELECT item,count(*) count FROM inventory GROUP BY item');
    return {profiles:Number(counts!.profiles),blocked:Number(counts!.blocked),inventory:Number(counts!.inventory),unpriced:Number(counts!.unpriced),events:Number(counts!.events),requests:Number(counts!.requests),historicalImages:Number(counts!.historicalImages),absentFromCatalog:held.rows.filter(h=>!this.items.has(h.item)).reduce((total,h)=>total+Number(h.count),0)}
-  }),mediaStatus(this.media)]);
+  }),mediaStatus(this.media),report('catalog-source-report.json'),report('image-cache-report.json')]);
   const cases=[...this.cases.values()],catalog=this.catalog;
-  return {version:'0.5.0',checkedAt:new Date().toISOString(),testPrices:this.testPrices,catalog:{items:catalog.items.length,prices:catalog.priceCount,official:cases.filter(c=>c.official).length,custom:cases.filter(c=>!c.official).length,drafts:cases.filter(c=>!c.official&&!c.active).length,incomplete:cases.filter(c=>!c.complete).length,importedAt:catalog.importedAt,priceStatus:catalog.priceStatus||'legacy',priceAsOf:catalog.priceAsOf||null,sourceStatus:catalog.sourceStatus||{},nameSources:catalog.nameSources||null},database,media}
+  return {version:'0.6.0',checkedAt:new Date().toISOString(),testPrices:this.testPrices,catalog:{items:catalog.items.length,prices:catalog.priceCount,official:cases.filter(c=>c.official).length,custom:cases.filter(c=>!c.official).length,drafts:cases.filter(c=>!c.official&&!c.active).length,incomplete:cases.filter(c=>!c.complete).length,importedAt:catalog.importedAt,priceStatus:catalog.priceStatus||'legacy',priceAsOf:catalog.priceAsOf||null,sourceStatus:catalog.sourceStatus||{},sourceDetails:catalog.sourceDetails,priceCoverage:catalog.priceCoverage,nameSources:catalog.nameSources||null},database,media,lastSourceReport,lastImageReport}
  }
  async admin(u:User,summaryOnly=false){this.requireOwner(u);const users=await this.db.query<Row>('SELECT * FROM users ORDER BY login');const events=summaryOnly?{rows:[]}:await this.db.query<any>('SELECT id,uid,kind,delta,details,created FROM events ORDER BY created DESC,id DESC LIMIT 200');const counts=await this.db.query<{kind:string;count:string|number}>('SELECT kind,count(*) AS count FROM events GROUP BY kind ORDER BY kind');const inventory=await this.one<{count:string|number}>(this.db,'SELECT count(*) AS count FROM inventory');return {users:users.rows.map(r=>this.user(r)),events:events.rows.map(e=>({...e,delta:Number(e.delta)})),testPrices:this.testPrices,summary:{inventory:Number(inventory?.count||0),operations:counts.rows.map(x=>({kind:x.kind,count:Number(x.count)}))}}}
 }

@@ -27,7 +27,7 @@ test('HTTP: запуск, неизвестные цены, повтор опер
    await new Promise(r=>setTimeout(r,150))
   }
   assert.ok(healthy,'HTTP-сервер не готов за 45 секунд:\n'+startupLog);
-  assert.equal((await (await call('health')).json()).version,'0.5.0');
+  assert.equal((await (await call('health')).json()).version,'0.6.0');
   const result=await (await call('catalog?min=0')).json();assert.equal(result.total,6);assert.ok(result.items.some((x:any)=>x.price===null));
   const filtered=await (await call('catalog?quality=stattrak&q=Test&wear='+encodeURIComponent('Прямо с завода'))).json();
   assert.equal(filtered.total,1);assert.equal(filtered.items[0].id,'a-st');assert.ok(filtered.wears.includes('Прямо с завода'));
@@ -36,7 +36,7 @@ test('HTTP: запуск, неизвестные цены, повтор опер
   const cv=await (await call('cases/case-test/variants?group=a')).json();assert.equal(cv.total,2);assert.deepEqual(cv.items.map((i:any)=>i.id),['a','a-st']);
   assert.equal((await call('cases/case-test/variants?group=not-found')).status,404);
   assert.equal((await call('catalog/not-found/variants')).status,404);
-  const media=await (await call('media/status')).json();assert.deepEqual(media,{total:0,allowed:0,cached:0,pending:0,temporarilyFailed:0});
+  const media=await (await call('media/status')).json();assert.deepEqual(media,{total:0,allowed:0,cached:0,pending:0,temporarilyFailed:0,active:0,queued:0,failureCodes:{}});
   assert.equal((await call('catalog',undefined,{Origin:'https://foreign.example'})).status,403);
   assert.equal((await call('register',{login:'http-test',password:'test-password-123'})).status,201);
   const login=await (await call('login',{login:'http-test',password:'test-password-123'})).json(),auth={Authorization:'Bearer '+login.token};
@@ -64,7 +64,7 @@ test('HTTP: запуск, неизвестные цены, повтор опер
   assert.equal((await call('admin/diagnostics')).status,401);
   assert.equal((await call('admin/diagnostics',undefined,auth)).status,403);
   const diagnostics=await (await call('admin/diagnostics',undefined,ownerAuth)).json();
-  assert.equal(diagnostics.version,'0.5.0');assert.equal(diagnostics.catalog.items,6);assert.equal(diagnostics.database.inventory,1);
+  assert.equal(diagnostics.version,'0.6.0');assert.equal(diagnostics.catalog.items,6);assert.equal(diagnostics.database.inventory,1);
   assert.equal((await call('admin/audit',undefined,auth)).status,403);
   const audit=await (await call('admin/audit?kind=open',undefined,ownerAuth)).json();assert.equal(audit.total,1);assert.equal(audit.events[0].login,'http-test');
   const auditPath='admin/audit/'+a.result.receipt.id;

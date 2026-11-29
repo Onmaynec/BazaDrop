@@ -156,6 +156,10 @@ test('Владелец: диагностика, фильтры аудита и �
  await page.getByRole('button',{name:'Администрирование'}).click();
  await expect(page.getByRole('heading',{name:'Диагностика локальной среды'})).toBeVisible();
  await expect(page.getByRole('heading',{name:'Хранилище и изображения'})).toBeVisible();
+ await expect(page.getByText('Активные загрузки',{exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Последняя проверка изображений'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Последняя попытка импорта'})).toBeVisible();
+ await expect(page.getByText(/HTTP 403/)).toBeVisible();
  await page.getByRole('button',{name:'Аудит',exact:true}).click();
  await page.getByLabel('Профиль аудита').selectOption({label:'browser-inventory'});
  await page.getByLabel('Операция аудита').selectOption('register');

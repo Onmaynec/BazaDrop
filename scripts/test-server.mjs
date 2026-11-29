@@ -5,6 +5,9 @@ import {spawn} from 'node:child_process';
 const dir=await mkdtemp(join(tmpdir(),'baza-e2e-'));
 const it=(id,price)=>({id,group:id,name:'Тест '+id,english:'Test '+id,market:'Test '+id,category:'Скины',rarity:'Армейское качество',rarityId:'rarity_rare_weapon',color:'#4b69ff',image:null,price,wear:null,stattrak:false,souvenir:false,minFloat:null,maxFloat:null,paint:null,legacy:false});
 await writeFile(join(dir,'catalog.json'),JSON.stringify({version:1,importedAt:'2026-01-01T00:00:00Z',priceSource:'Тест',priceCount:4,untranslated:0,items:[it('a',200),it('b',1000),it('c',2000),{...it('a-st',300),group:'a',name:'StatTrak™ Тест a',english:'StatTrak™ Test a',stattrak:true,wear:'Прямо с завода'}],cases:[{id:'case-test',name:'Тестовый кейс',description:'Тест',image:null,price:100,official:true,complete:true,active:true,probability:'Тест',drops:[{group:'a',variants:['a','a-st'],weight:50000},{group:'b',variants:['b'],weight:50000}]}]}));
+// Тест отчётов не зависит от внешних источников.
+await writeFile(join(dir,'catalog-source-report.json'),JSON.stringify({checkedAt:'2026-01-02T00:00:00Z',sources:{'skinport-rub.json':{status:'missing',checkedAt:'2026-01-02T00:00:00Z',cachedAt:null,networkError:'HTTP 403',cacheError:'file_missing'}}}));
+await writeFile(join(dir,'image-cache-report.json'),JSON.stringify({scope:'cases',mode:'verify',total:1,checked:1,valid:0,missing:1,corrupt:0,unreadable:0,downloaded:0,failed:0,stopped:false,finishedAt:'2026-01-02T00:00:00Z'}));
 // Изолированная тестовая БД — не используется при обычном запуске.
 process.env.BAZA_DATA_DIR=dir;
 const {Service}=await import('../server/service.ts');

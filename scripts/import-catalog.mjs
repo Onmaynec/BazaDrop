@@ -1,15 +1,14 @@
-import {mkdir,readFile,writeFile,rename,stat} from 'node:fs/promises';
+import {mkdir,readFile,stat} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
-import {createHash} from 'node:crypto';
 import {acquireLock,atomicWrite,snapshotCatalog} from '../lib/storage.mjs';
 import {validateCatalog} from '../lib/catalog-validation.mjs';
 import {allowedMedia} from '../lib/media.mjs';
-const run=promisify(execFile);
+import {parsePrices,validPrices,mergePrices} from '../lib/prices.mjs';
+import {loadSource,PRICE_URL,saveSourceReport} from '../lib/source-fetch.mjs';
 const dir=resolve(process.env.BAZA_DATA_DIR||'.local');
 await mkdir(dir,{recursive:true});
 const release=await acquireLock(dir,'catalog');
+const sourceDetails={};
 try {
 const base='https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/';
 const ru='https://raw.githubusercontent.com/vlad-khramykh/fork-ByMykel-CSGO-API/main/public/api/ru/';
@@ -20,36 +19,25 @@ const wear={'Factory New':'Прямо с завода','Minimal Wear':'Немн�
 const sourceStatus={};
 const cachedOnly=process.argv.includes('--cached');
 async function get(url,file,required=true,check=v=>Array.isArray(v)&&v.length>0){
- const path=join(dir,file),tmp=path+'.tmp';
- try{
-  if(cachedOnly)throw Error('Офлайн-режим');
-  await run('curl',['--fail','--location','--silent','--show-error','--max-time','120','--retry','1','--compressed',url,'-o',tmp],{maxBuffer:1024*1024});
-  const parsed=JSON.parse(await readFile(tmp,'utf8'));if(!check(parsed))throw Error('Ответ не прошёл проверку');
-  await rename(tmp,path);sourceStatus[file]='fresh';return parsed
- }catch(e){
-  try{const cached=JSON.parse(await readFile(path,'utf8'));if(!check(cached))throw Error('Неверный кэш');sourceStatus[file]='cached';return cached}
-  catch{sourceStatus[file]='missing';if(required)throw Error('Не удалось загрузить '+url+': '+e.message);return null}
- }finally{await import('node:fs/promises').then(fs=>fs.unlink(tmp).catch(()=>{}))}
+ const result=await loadSource(dir,url,file,{required,check,cachedOnly,details:sourceDetails});
+ sourceStatus[file]=sourceDetails[file].status;return result
 }
 const enTok=await get(tokensBase+'csgo_english.json','tokens-en.json',false,v=>!!v?.lang?.Tokens),ruTok=await get(tokensBase+'csgo_russian.json','tokens-ru.json',false,v=>!!v?.lang?.Tokens);
 const translations=new Map();
 const et=enTok?.lang?.Tokens||{},rt=Object.fromEntries(Object.entries(ruTok?.lang?.Tokens||{}).map(([k,v])=>[k.toLowerCase(),v]));
 for(const [k,v] of Object.entries(et))if(typeof v==='string'&&typeof rt[k.toLowerCase()]==='string')translations.set(v,rt[k.toLowerCase()]);
 let rawPrices=null,priceStatus='missing',priceAsOf=null;
-const validPrices=x=>Array.isArray(x)&&x.some(v=>v.currency==='RUB'&&typeof v.market_hash_name==='string'&&Number.isFinite(v.median_price)&&v.median_price>0&&v.median_price<=1e9);
 const file=process.argv.find(x=>x.startsWith('--prices='));
 if(file){
  const path=resolve(file.slice(9));rawPrices=JSON.parse(await readFile(path,'utf8'));
  if(!validPrices(rawPrices))throw Error('Переданный файл цен не содержит допустимых рублёвых медианных цен. Снимок не изменён.');
- priceStatus='file';priceAsOf=(await stat(path)).mtime.toISOString();
+ priceStatus='file';priceAsOf=(await stat(path)).mtime.toISOString();sourceStatus['skinport-rub.json']='file';sourceDetails['skinport-rub.json']={status:'file',checkedAt:new Date().toISOString(),cachedAt:priceAsOf};
 }else{
- rawPrices=await get('https://api.skinport.com/v1/items?app_id=730&currency=RUB','skinport-rub.json',false,validPrices);
+ rawPrices=await get(PRICE_URL,'skinport-rub.json',false,validPrices);
  if(rawPrices){priceStatus=sourceStatus['skinport-rub.json'];priceAsOf=(await stat(join(dir,'skinport-rub.json'))).mtime.toISOString()}
 }
-const priceMap=new Map((Array.isArray(rawPrices)?rawPrices:[]).filter(x=>x.currency==='RUB'&&typeof x.market_hash_name==='string'&&Number.isFinite(x.median_price)&&x.median_price>0&&x.median_price<=1e9).map(x=>[x.market_hash_name,Math.max(1,Math.round(x.median_price*100))]));
 let previous=null,previousText=null;
 try{previousText=await readFile(join(dir,'catalog.json'),'utf8');previous=JSON.parse(previousText);validateCatalog(previous)}catch{previous=null;previousText=null}
-if(!priceMap.size&&previous?.priceCount>0){for(const x of previous.items)if(x.price!==null)priceMap.set(x.market,x.price);priceStatus='previous';priceAsOf=previous.priceAsOf||previous.importedAt}
 const items=[],crates=[];
 function tr(v){return translations.get(v)||v}
 function localized(x,r,category){
@@ -72,10 +60,10 @@ for(const [key,label] of Object.entries(categories)){
   if(typeof x.id!=='string'||typeof x.name!=='string')continue;
   const r=rm.get(x.id),{name,nameSource}=localized(x,r,key),hash=x.market_hash_name||x.name;
   const allowed=allowedMedia(x.image||'');
-  items.push({id:x.id,group:x.skin_id||x.id,name,nameSource,english:x.name,market:hash,category:label,rarity:R[x.rarity?.id]||r?.rarity?.name||tr(x.rarity?.name||'Обычный'),rarityId:x.rarity?.id||'',color:x.rarity?.color||'#a9acb3',image:allowed?x.image:null,price:priceMap.get(hash)??null,wear:wear[x.wear?.name]||x.wear?.name||null,stattrak:!!x.stattrak,souvenir:!!x.souvenir,minFloat:x.min_float??null,maxFloat:x.max_float??null,paint:x.paint_index??null,legacy:!!x.legacy_model});
+  items.push({id:x.id,group:x.skin_id||x.id,name,nameSource,english:x.name,market:hash,category:label,rarity:R[x.rarity?.id]||r?.rarity?.name||tr(x.rarity?.name||'Обычный'),rarityId:x.rarity?.id||'',color:x.rarity?.color||'#a9acb3',image:allowed?x.image:null,price:null,wear:wear[x.wear?.name]||x.wear?.name||null,stattrak:!!x.stattrak,souvenir:!!x.souvenir,minFloat:x.min_float??null,maxFloat:x.max_float??null,paint:x.paint_index??null,legacy:!!x.legacy_model});
   if(key==='crates'&&x.type==='Case'){
    const contains=[...(x.contains||[]).map(y=>({group:y.id,rare:false,rarity:y.rarity?.id})),...(x.contains_rare||[]).map(y=>({group:y.id,rare:true,rarity:y.rarity?.id}))];
-   crates.push({id:x.id,name,description:r?.description||'',image:x.image,price:priceMap.get(hash)??null,official:true,contains})
+   crates.push({id:x.id,name,description:r?.description||'',image:x.image,price:null,official:true,contains})
   }
  }
 }
@@ -90,14 +78,15 @@ const cases=crates.map(c=>{
 });
 const unique=[...new Map(items.map(x=>[x.id,x])).values()];
 const nameSources={snapshot:0,tokens:0,partial:0,original:0};for(const i of unique)nameSources[i.nameSource]++;
-const snapshot={version:1,importedAt:new Date().toISOString(),source:'ByMykel/CSGO-API',priceSource:'Skinport, median_price, RUB',priceStatus,priceAsOf,sourceStatus,priceCount:unique.filter(x=>x.price!==null).length,untranslated:unique.filter(i=>i.name===i.english).length,nameSources,cases,items:unique};
+const snapshot=mergePrices({version:1,importedAt:new Date().toISOString(),source:'ByMykel/CSGO-API',priceSource:'Skinport, median_price, RUB',sourceStatus,sourceDetails,untranslated:unique.filter(i=>i.name===i.english).length,nameSources,cases,items:unique},previous,rawPrices?parsePrices(rawPrices):null,priceStatus,priceAsOf,{requireMatch:!!file});
 const target=join(dir,'catalog.json');
 const verified=validateCatalog(snapshot);
 if(previous&&snapshot.items.length<previous.items.length*0.9)throw Error('Новый каталог потерял более 10% предметов. Старый снимок сохранён.');
 if(previous&&[...new Set(previous.items.map(x=>x.category))].some(cat=>!snapshot.items.some(i=>i.category===cat)))throw Error('В новом снимке исчезла целая категория. Старый снимок сохранён.');
 if(previous&&snapshot.cases.length<previous.cases.length)throw Error('В новом справочнике меньше оружейных кейсов. Старый снимок сохранён.');
+if(previous&&previous.cases.some(k=>k.complete&&!snapshot.cases.some(n=>n.id===k.id&&n.complete)))throw Error('Ранее полный кейс исчез или стал неполным. Старый снимок сохранён.');
 if(previousText)await snapshotCatalog(dir,previousText,{importedAt:previous.importedAt});
 const text=JSON.stringify(snapshot);await snapshotCatalog(dir,text,{importedAt:snapshot.importedAt});await atomicWrite(target,text);
-console.log('Импортировано:',verified,'; цены:',priceStatus,priceAsOf||'—');
+console.log('Импортировано:',verified,'; цены:',snapshot.priceStatus,snapshot.priceAsOf||'—');
 if(!verified.prices)console.warn('Рыночные цены недоступны. Тестовые значения не импортируются.');
-}finally{await release()}
+}finally{try{await saveSourceReport(dir,sourceDetails)}finally{await release()}}

@@ -13,6 +13,7 @@ export function ItemInspector({initial,path,load,rub,caseGroup,testPrices,priceA
  useEffect(()=>{let active=true;setLoading(true);setError('');load(path+(path.includes('?')?'&':'?')+'offset='+offset+'&limit=24').then(v=>{if(active)setVariants(v)}).catch(e=>{if(active)setError(e.message)}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[path,load,offset,retry]);
  useEffect(()=>{setPhotoError(false);setPhotoRetry(0)},[item.id,item.image]);
  const priceOrigin=item.priceOrigin||(testPrices?'test':item.price===null?'unknown':'market');
+ const itemPriceDate=item.priceAsOf!==undefined?item.priceAsOf:priceAsOf;
  const imageUnavailable=!item.image||photoError;
  return <>
   <div className="inspect-hero" style={{'--rarity':/^#[0-9a-f]{6}$/i.test(item.color)?item.color:'#9298a2'} as React.CSSProperties}>
@@ -24,7 +25,7 @@ export function ItemInspector({initial,path,load,rub,caseGroup,testPrices,priceA
    <div className="inspect-copy"><span className="eyebrow">{item.category} / {item.rarity}</span><h2>{item.name}</h2><p>{item.english}</p>{item.nameSource&&<small className="muted">{({snapshot:"Название из русского справочника",tokens:"Название из игровых токенов",partial:"Частичная локализация",original:"Оригинальное название — перевода в источниках нет"})[item.nameSource]}</small>}
    <strong className="inspect-price">{rub(item.price)}</strong>
    <span className="muted">{priceOrigin==='test'?'Синтетическая тестовая оценка':priceOrigin==='market'?'Справочная оценка':'Нет оценки из источника'}</span>
-   {priceOrigin==='market'&&(item.priceAsOf||priceAsOf)&&<small className="muted">Дата оценки: {new Date((item.priceAsOf||priceAsOf)!).toLocaleDateString('ru-RU')}</small>}
+   {priceOrigin==='market'&&itemPriceDate&&<small className="muted">Дата оценки: {new Date(itemPriceDate).toLocaleDateString('ru-RU')}</small>}
    <div className="inspect-tags"><span>{item.stattrak?'StatTrak™':item.souvenir?'Сувенирный':'Обычный вариант'}</span>{item.wear&&<span>{item.wear}</span>}</div></div>
   </div>
   <dl className="inspect-specs"><div><dt>Редкость</dt><dd>{item.rarity}</dd></div><div><dt>Диапазон Float</dt><dd>{item.minFloat??'—'} – {item.maxFloat??'—'}</dd></div><div><dt>Индекс раскраски</dt><dd>{item.paint??'—'}</dd></div><div><dt>Market hash name</dt><dd>{item.market||item.english}</dd></div></dl>

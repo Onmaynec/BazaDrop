@@ -10,3 +10,5 @@ backups/
 *.database.lock
 *.catalog.lock
 .local-*/
+
+*.images.lock

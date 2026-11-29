@@ -7,7 +7,7 @@ import {validateCatalog} from '../lib/catalog-validation.mjs';
 const root=dataDir();
 console.log('BAZA DROP — диагностика');
 console.log('Node.js:',process.version,'; каталог данных:',root);
-for(const kind of ['database','catalog']){
+for(const kind of ['database','catalog','images']){
  const l=await readLock(root,kind);
  if(!l){console.log(kind+': свободно');continue}
  console.log(kind+':',l.invalid?'повреждённая блокировка':`PID ${l.pid}, процесс: ${pidAlive(l.pid)===true?'активен':pidAlive(l.pid)===false?'не найден':'неизвестно'}`);
@@ -15,6 +15,7 @@ for(const kind of ['database','catalog']){
 }
 try{
  const c=JSON.parse(await readFile(join(root,'catalog.json'),'utf8'));console.log('Каталог:',validateCatalog(c),'снимок',c.importedAt,'источник цен',c.priceSource,c.priceStatus||'старый формат');
+ if(c.priceCoverage)console.log('Покрытие цен:',c.priceCoverage);
  if(c.nameSources)console.log('Происхождение названий:',c.nameSources);
  if(c.sourceStatus)console.log('Статусы источников:',c.sourceStatus);
  const urls=new Set([...c.items,...c.cases].map(i=>i.image).filter(url=>typeof url==='string'&&allowedMedia(url)));
@@ -24,3 +25,8 @@ try{
 }
 catch(e){console.error('Каталог:',e.message);process.exitCode=1}
 try{await stat(join(root,'db'));console.log('База данных: найдена')}catch{console.log('База данных: будет создана при запуске')}
+
+for(const name of ['catalog-source-report.json','image-cache-report.json']){
+ try{const report=JSON.parse(await readFile(join(root,name),'utf8'));console.log('Последний отчёт '+name+':',JSON.stringify(report))}
+ catch(e){if(e.code!=='ENOENT')console.warn('Не удалось прочитать '+name+': '+e.message)}
+}
