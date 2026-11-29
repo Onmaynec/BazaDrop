@@ -5,6 +5,7 @@ import {promisify} from 'node:util';
 import {createHash} from 'node:crypto';
 import {acquireLock,atomicWrite,snapshotCatalog} from '../lib/storage.mjs';
 import {validateCatalog} from '../lib/catalog-validation.mjs';
+import {allowedMedia} from '../lib/media.mjs';
 const run=promisify(execFile);
 const dir=resolve(process.env.BAZA_DATA_DIR||'.local');
 await mkdir(dir,{recursive:true});
@@ -49,16 +50,18 @@ const priceMap=new Map((Array.isArray(rawPrices)?rawPrices:[]).filter(x=>x.curre
 let previous=null,previousText=null;
 try{previousText=await readFile(join(dir,'catalog.json'),'utf8');previous=JSON.parse(previousText);validateCatalog(previous)}catch{previous=null;previousText=null}
 if(!priceMap.size&&previous?.priceCount>0){for(const x of previous.items)if(x.price!==null)priceMap.set(x.market,x.price);priceStatus='previous';priceAsOf=previous.priceAsOf||previous.importedAt}
-const items=[],crates=[]; let untranslated=0;
+const items=[],crates=[];
 function tr(v){return translations.get(v)||v}
 function localized(x,r,category){
- if(r?.name)return r.name;
+ if(r?.name)return {name:r.name,nameSource:'snapshot'};
  if(category==='skins_not_grouped'&&x.weapon){
   const weapon=tr(x.weapon.name),pattern=x.pattern?tr(x.pattern.name):'',w=x.wear?.name;
-  return (x.stattrak?'StatTrak™ ':x.souvenir?'Сувенирный ':'')+(x.name.includes('★')?'★ ':'')+weapon+(pattern?' | '+pattern:'')+(w?' ('+(wear[w]||tr(w))+')':'')
+  const name=(x.stattrak?'StatTrak™ ':x.souvenir?'Сувенирный ':'')+(x.name.includes('★')?'★ ':'')+weapon+(pattern?' | '+pattern:'')+(w?' ('+(wear[w]||tr(w))+')':'');
+  const complete=translations.has(x.weapon.name)&&(!x.pattern||translations.has(x.pattern.name))&&(!w||wear[w]||translations.has(w));
+  return {name,nameSource:complete?'tokens':name===x.name?'original':'partial'}
  }
  const token=x.original?.item_name?.replace(/^#/,'').toLowerCase();
- return rt[token]||tr(x.name)
+ const translated=rt[token]||translations.get(x.name);return {name:translated||x.name,nameSource:translated?'tokens':'original'}
 }
 for(const [key,label] of Object.entries(categories)){
  const [english,russian]=await Promise.all([get(base+key+'.json','en-'+key+'.json',key!=='base_weapons'),get(ru+key+'.json','ru-'+key+'.json',false)]);
@@ -67,10 +70,9 @@ for(const [key,label] of Object.entries(categories)){
  console.log(label+': '+english.length);
  for(const x of english){
   if(typeof x.id!=='string'||typeof x.name!=='string')continue;
-  const r=rm.get(x.id),name=localized(x,r,key),hash=x.market_hash_name||x.name;
-  if(name===x.name)untranslated++;
-  const allowed=/^https:\/\/(?:community\.akamai\.steamstatic\.com|community\.cloudflare\.steamstatic\.com|steamcdn-a\.akamaihd\.net|cdn\.steamstatic\.com|raw\.githubusercontent\.com)\//.test(x.image||'');
-  items.push({id:x.id,group:x.skin_id||x.id,name,english:x.name,market:hash,category:label,rarity:R[x.rarity?.id]||r?.rarity?.name||tr(x.rarity?.name||'Обычный'),rarityId:x.rarity?.id||'',color:x.rarity?.color||'#a9acb3',image:allowed?x.image:null,price:priceMap.get(hash)??null,wear:wear[x.wear?.name]||x.wear?.name||null,stattrak:!!x.stattrak,souvenir:!!x.souvenir,minFloat:x.min_float??null,maxFloat:x.max_float??null,paint:x.paint_index??null,legacy:!!x.legacy_model});
+  const r=rm.get(x.id),{name,nameSource}=localized(x,r,key),hash=x.market_hash_name||x.name;
+  const allowed=allowedMedia(x.image||'');
+  items.push({id:x.id,group:x.skin_id||x.id,name,nameSource,english:x.name,market:hash,category:label,rarity:R[x.rarity?.id]||r?.rarity?.name||tr(x.rarity?.name||'Обычный'),rarityId:x.rarity?.id||'',color:x.rarity?.color||'#a9acb3',image:allowed?x.image:null,price:priceMap.get(hash)??null,wear:wear[x.wear?.name]||x.wear?.name||null,stattrak:!!x.stattrak,souvenir:!!x.souvenir,minFloat:x.min_float??null,maxFloat:x.max_float??null,paint:x.paint_index??null,legacy:!!x.legacy_model});
   if(key==='crates'&&x.type==='Case'){
    const contains=[...(x.contains||[]).map(y=>({group:y.id,rare:false,rarity:y.rarity?.id})),...(x.contains_rare||[]).map(y=>({group:y.id,rare:true,rarity:y.rarity?.id}))];
    crates.push({id:x.id,name,description:r?.description||'',image:x.image,price:priceMap.get(hash)??null,official:true,contains})
@@ -87,7 +89,8 @@ const cases=crates.map(c=>{
  return {...c,drops,missing,complete,price:c.price,active:true,probability:'Справочные вероятности редкостей; варианты качества и фазы равновероятны в локальной модели'}
 });
 const unique=[...new Map(items.map(x=>[x.id,x])).values()];
-const snapshot={version:1,importedAt:new Date().toISOString(),source:'ByMykel/CSGO-API',priceSource:'Skinport, median_price, RUB',priceStatus,priceAsOf,sourceStatus,priceCount:unique.filter(x=>x.price!==null).length,untranslated,cases,items:unique};
+const nameSources={snapshot:0,tokens:0,partial:0,original:0};for(const i of unique)nameSources[i.nameSource]++;
+const snapshot={version:1,importedAt:new Date().toISOString(),source:'ByMykel/CSGO-API',priceSource:'Skinport, median_price, RUB',priceStatus,priceAsOf,sourceStatus,priceCount:unique.filter(x=>x.price!==null).length,untranslated:unique.filter(i=>i.name===i.english).length,nameSources,cases,items:unique};
 const target=join(dir,'catalog.json');
 const verified=validateCatalog(snapshot);
 if(previous&&snapshot.items.length<previous.items.length*0.9)throw Error('Новый каталог потерял более 10% предметов. Старый снимок сохранён.');

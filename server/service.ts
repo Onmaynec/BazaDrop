@@ -4,6 +4,7 @@ import {mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {HttpException} from '@nestjs/common';
 import {dir,draw,loadCatalog,publicCase,publicItem,mediaKey} from './catalog';
+import {CatalogIndex} from './catalog-query';
 import type {Catalog,Case,Item,User,Holding} from './types';
 export const fail=(message:string,status=400):never=>{throw new HttpException(message,status)};
 export const int=(v:any,min:number,max:number):number=>{if(!Number.isSafeInteger(v)||v<min||v>max)fail('Недопустимое целое число');return v};
@@ -15,7 +16,7 @@ const MAX=100_000_000_000;
 type DB=Pick<PGlite,'query'|'exec'>;
 type Row={id:string;login:string;password:string;balance:string|number;owner:boolean;blocked:boolean};
 export class Service {
- db!:PGlite; catalog!:Catalog; items=new Map<string,Item>(); cases=new Map<string,Case>(); media=new Map<string,string>(); testPrices=false;
+ db!:PGlite; catalog!:Catalog; items=new Map<string,Item>(); cases=new Map<string,Case>(); media=new Map<string,string>(); testPrices=false; index=new CatalogIndex([]);
  async init(db?:PGlite,catalog?:Catalog){
   await mkdir(dir(),{recursive:true});this.db=db||new PGlite(join(dir(),'db'));await this.db.waitReady;
   await this.db.exec(`
@@ -45,7 +46,7 @@ export class Service {
   const media=new Map<string,string>(); for(const item of [...items.values(),...cases.values()])if(item.image)media.set(mediaKey(item.image),item.image);
   const held=await this.db.query<{snapshot:Item}>('SELECT DISTINCT snapshot FROM inventory');
   for(const {snapshot} of held.rows)if(snapshot.image)media.set(mediaKey(snapshot.image),snapshot.image);
-  this.catalog=next;this.items=items;this.cases=cases;this.media=media;
+  this.index=new CatalogIndex(next.items);this.catalog=next;this.items=items;this.cases=cases;this.media=media;
  }
  async one<T>(db:DB,q:string,params:any[]=[]):Promise<T|undefined>{return (await db.query<T>(q,params)).rows[0]}
  async log(db:DB,uid:string|null,kind:string,delta=0,details:any={}){await db.query('INSERT INTO events(id,uid,kind,delta,details) VALUES($1,$2,$3,$4,$5)',[randomUUID(),uid,kind,delta,JSON.stringify(details)])}

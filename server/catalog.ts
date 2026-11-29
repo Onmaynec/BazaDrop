@@ -1,6 +1,6 @@
-import {readFile, mkdir,stat,writeFile,rename} from 'node:fs/promises';
-import {join,resolve} from 'node:path';
-import {createHash,randomInt} from 'node:crypto';
+import {readFile, mkdir,readdir,rename,unlink} from 'node:fs/promises';
+import {join,resolve,basename} from 'node:path';
+import {createHash,randomInt,randomUUID} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 const run=promisify(execFile);
@@ -18,21 +18,27 @@ export function draw(c:Case,rand=(max:number)=>randomInt(max)):string{
  throw Error('Неверная таблица выпадений')
 }
 export const mediaKey=(url:string)=>createHash('sha256').update(url).digest('hex');
-export const allowedMedia=(url:string)=>{try{const u=new URL(url);return u.protocol==='https:'&&['community.akamai.steamstatic.com','community.cloudflare.steamstatic.com','steamcdn-a.akamaihd.net','cdn.steamstatic.com','raw.githubusercontent.com','steamcommunity-a.akamaihd.net'].includes(u.hostname)&&!u.username&&!u.password}catch{return false}};
+import {imageType,allowedMedia} from '../lib/media.mjs';
+export {allowedMedia};
 const pending=new Map<string,Promise<Buffer>>();
 const failed=new Map<string,number>();
-const isImage=(b:Buffer)=>b.length<=10_000_000&&(b[0]===0x89||b[0]===0xff||b.subarray(0,4).toString()==='RIFF'||b.subarray(0,3).toString()==='GIF');
+export async function mediaStatus(media:Map<string,string>){
+ const root=join(dir(),'images');const entries=await readdir(root,{withFileTypes:true}).catch(e=>{if(e.code==='ENOENT')return [];throw e});
+ const known=[...media].filter(([,url])=>allowedMedia(url));const keys=new Set(known.map(([id])=>id));
+ return {total:media.size,allowed:known.length,cached:entries.filter(e=>e.isFile()&&keys.has(e.name)).length,pending:pending.size,temporarilyFailed:[...failed].filter(([path,until])=>until>Date.now()&&keys.has(basename(path))).length};
+}
 export async function localMedia(url:string):Promise<Buffer>{
  if(!allowedMedia(url))throw Error('Источник изображения недоступен');
  const root=join(dir(),'images'),path=join(root,mediaKey(url));await mkdir(root,{recursive:true});
- try{const b=await readFile(path);if(isImage(b))return b}catch{}
+ try{const b=await readFile(path);if(imageType(b))return b}catch{}
  if((failed.get(path)||0)>Date.now())throw Error('Источник временно недоступен');
  if(!pending.has(path)&&pending.size>=12)throw Error('Очередь загрузки изображений занята');
  if(!pending.has(path))pending.set(path,(async()=>{
- const tmp=path+'.tmp';await run('curl',['--fail','--silent','--show-error','--max-time','20','--max-filesize','10000000',url,'-o',tmp],{maxBuffer:1024*1024});
- const bytes=await readFile(tmp);if(!isImage(bytes))throw Error('Изображение недоступно');
+ const tmp=path+'.'+randomUUID()+'.tmp';try{await run('curl',['--fail','--silent','--show-error','--max-time','20','--max-filesize','10000000',url,'-o',tmp],{maxBuffer:1024*1024});
+ const bytes=await readFile(tmp);if(!imageType(bytes))throw Error('Изображение недоступно');
  await rename(tmp,path);return bytes
- })().catch(e=>{if(failed.size>=1000)failed.clear();failed.set(path,Date.now()+60000);throw e}).finally(async()=>{pending.delete(path);await import('node:fs/promises').then(fs=>fs.unlink(path+'.tmp').catch(()=>{}))}));
+ }finally{await unlink(tmp).catch(()=>{})}
+ })().catch(e=>{if(failed.size>=1000)failed.clear();failed.set(path,Date.now()+60000);throw e}).finally(()=>{pending.delete(path)}));
  return pending.get(path)!
 }
 export function publicItem(i:Item){return {...i,image:i.image?'/api/media/'+mediaKey(i.image):null}}

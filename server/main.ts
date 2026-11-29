@@ -9,7 +9,9 @@ import {writeFile,readFile,unlink,mkdir} from 'node:fs/promises';
 import {acquireLock} from '../lib/storage.mjs';
 import {Server} from 'socket.io';
 import {Service,fail,int} from './service';
-import {dir,localMedia,publicItem,publicCase} from './catalog';
+import {dir,localMedia,publicItem,publicCase,mediaStatus} from './catalog';
+import {imageType} from '../lib/media.mjs';
+import {pagination} from './catalog-query';
 const service=new Service();
 const PORT=Number(process.env.BAZA_PORT||8766);
 if(!Number.isInteger(PORT)||PORT<1024||PORT>65535)throw Error('Некорректный порт');
@@ -23,25 +25,36 @@ function limit(key:string,max:number){const now=Date.now(),e=rates.get(key);if(!
 function localAdmin(r:Request){const v=r.headers['x-local-admin'];if(typeof v!=='string'||! /^[a-f0-9]{64}$/.test(v)||!timingSafeEqual(Buffer.from(v),Buffer.from(token)))fail('Требуется локальная консоль',403)}
 @Controller('api')
 class Api {
- @Get('health') health(){return {status:'ok',local:true,version:'0.2.0',catalog:service.catalog.items.length}}
+ @Get('health') health(){return {status:'ok',local:true,version:'0.3.0',catalog:service.catalog.items.length}}
  @Get('catalog') catalog(@Query() q:any){
-  const search=String(q.q||'').trim().toLowerCase().slice(0,100),cat=String(q.category||''),limitN=Math.min(100,Math.max(1,Math.floor(Number(q.limit)||32))),offset=Math.min(1_000_000,Math.max(0,Math.floor(Number(q.offset)||0)));
-  let filtered=[...service.items.values()].filter(i=>(!cat||i.category===cat)&&(!search||i.name.toLowerCase().includes(search)||i.english.toLowerCase().includes(search)));
-  if(q.price==='yes')filtered=filtered.filter(i=>service.value(i)!==null);
-  if(Number(q.min)>0&&Number.isFinite(Number(q.min)))filtered=filtered.filter(i=>service.value(i)!==null&&service.value(i)!>=Number(q.min));
-  if(q.sort==='price')filtered.sort((a,b)=>(service.value(a)??Infinity)-(service.value(b)??Infinity));
-  return {total:filtered.length,items:filtered.slice(offset,offset+limitN).map(i=>publicItem({...i,price:service.value(i)})),categories:[...new Set(service.catalog.items.map(i=>i.category))],meta:{importedAt:service.catalog.importedAt,priceSource:service.catalog.priceSource,priceCount:service.catalog.priceCount,priceStatus:service.catalog.priceStatus||'legacy',priceAsOf:service.catalog.priceAsOf||null,untranslated:service.catalog.untranslated,testPrices:service.testPrices}}
+  const result=service.index.query(q,i=>service.value(i));
+  return {...result,items:result.items.map(i=>publicItem(i)),meta:{importedAt:service.catalog.importedAt,priceSource:service.catalog.priceSource,priceCount:service.catalog.priceCount,priceStatus:service.catalog.priceStatus||'legacy',priceAsOf:service.catalog.priceAsOf||null,untranslated:service.catalog.untranslated,nameSources:service.catalog.nameSources||null,testPrices:service.testPrices}}
+ }
+ @Get('catalog/:id/variants') variants(@Param('id') id:string,@Query() q:any){
+  const item=service.items.get(id);if(!item)fail('Предмет не найден',404);const list=service.index.variants(item!),{offset,limit}=pagination(q);
+  return {total:list.length,items:list.slice(offset,offset+limit).map(i=>publicItem({...i,price:service.value(i)}))};
+ }
+ private async visibleCase(id:string,r:Request){
+  const c=service.cases.get(id);if(!c)fail('Кейс не найден',404);
+  if(!c!.official&&!c!.active){const t=bearer(r);if(!t||!(await service.auth(t).catch(()=>({owner:false}))).owner)fail('Кейс не найден',404)}
+  return c!;
  }
  @Get('cases') async cases(@Req() r:Request){const t=bearer(r);const owner=t?await service.auth(t).then(u=>u.owner).catch(()=>false):false;return [...service.cases.values()].filter(c=>c.official||c.active||owner).map(c=>publicCase({...c,price:service.casePrice(c)}))}
  @Get('cases/:id') async detail(@Param('id') id:string,@Req() r:Request){
-  const c=service.cases.get(id);if(!c)fail('Кейс не найден',404);
-  if(!c!.official&&!c!.active){const t=bearer(r);if(!t||!(await service.auth(t)).owner)fail('Кейс не найден',404)}
+  const c=await this.visibleCase(id,r);
   const sum=c!.drops.reduce((s,d)=>s+d.weight,0);
-  return {case:publicCase({...c!,price:service.casePrice(c!)}),drops:c!.drops.filter(d=>service.items.has(d.variants[0])).map(d=>{const i=service.getItem(d.variants[0]);return {item:publicItem({...i,price:service.value(i)}),chance:d.weight/sum*100,variants:d.variants.length}})}
+  return {case:publicCase({...c!,price:service.casePrice(c!)}),drops:c!.drops.filter(d=>service.items.has(d.variants[0])).map(d=>{const i=service.getItem(d.variants[0]);return {group:d.group,item:publicItem({...i,price:service.value(i)}),chance:d.weight/sum*100,variants:d.variants.length}})}
  }
+ @Get('cases/:id/variants') async caseVariants(@Param('id') id:string,@Query() q:any,@Req() r:Request){
+  const c=await this.visibleCase(id,r),group=c.drops.find(d=>d.group===q.group);
+  if(!group)fail('Группа не найдена',404);
+  const list=group!.variants.map(id=>service.items.get(id)).filter((i):i is NonNullable<typeof i>=>!!i),{offset,limit}=pagination(q);
+  return {total:list.length,missing:group!.variants.length-list.length,items:list.slice(offset,offset+limit).map(i=>publicItem({...i,price:service.value(i)}))};
+ }
+ @Get('media/status') async imageStatus(){return mediaStatus(service.media)}
  @Get('media/:id') async media(@Param('id') id:string,@Res() r:Response){
-  const url=service.media.get(id);if(!url)return r.status(404).end();
-  try {const b=await localMedia(url);const type=b[0]===0x89?'image/png':b[0]===0xff?'image/jpeg':b.subarray(0,4).toString()==='RIFF'?'image/webp':b.subarray(0,3).toString()==='GIF'?'image/gif':null;if(!type)return r.status(404).end();r.set('Cache-Control','private, max-age=86400').type(type).send(b)}catch{return r.status(404).end()}
+  const url=service.media.get(id);if(!url)return r.set('Cache-Control','no-store').status(404).end();
+  try {const b=await localMedia(url);const type=imageType(b);if(!type)return r.set('Cache-Control','no-store').status(503).end();r.set('Cache-Control','private, max-age=86400').type(type).send(b)}catch{return r.set('Cache-Control','no-store').status(503).end()}
  }
  @Post('register') async register(@Body() d:any){limit('register',8);return service.register(d.login,d.password)}
  @Post('login') async login(@Body() d:any){limit('login',20);return service.login(d.login,d.password)}
