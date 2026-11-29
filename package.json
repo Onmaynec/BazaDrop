@@ -1,0 +1,45 @@
+{
+  "name": "bazadrop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "npm run build && npm start",
+    "build": "tsc --noEmit && vite build",
+    "start": "node --import tsx server/main.ts",
+    "admin": "node --import tsx server/admin-cli.ts",
+    "catalog:import": "node scripts/import-catalog.mjs",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "test:e2e": "playwright test",
+    "catalog:images": "node scripts/cache-images.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.1",
+    "@fontsource/inter": "5.3.0",
+    "@nestjs/common": "11.2.12",
+    "@nestjs/core": "11.2.12",
+    "@nestjs/platform-express": "11.2.12",
+    "express": "^5.3.0",
+    "framer-motion": "14.14.0",
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "socket.io": "4.8.1",
+    "socket.io-client": "4.8.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.55.0",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "~5.9.2",
+    "vite": "^7.1.0"
+  }
+}

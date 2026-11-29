@@ -1,0 +1,156 @@
+import {PGlite} from '@electric-sql/pglite';
+import {randomBytes,randomInt,randomUUID,scryptSync,timingSafeEqual,createHash} from 'node:crypto';
+import {mkdir} from 'node:fs/promises';
+import {join} from 'node:path';
+import {HttpException} from '@nestjs/common';
+import {dir,draw,loadCatalog,publicCase,publicItem,mediaKey} from './catalog';
+import type {Catalog,Case,Item,User,Holding} from './types';
+export const fail=(message:string,status=400):never=>{throw new HttpException(message,status)};
+export const int=(v:any,min:number,max:number):number=>{if(!Number.isSafeInteger(v)||v<min||v>max)fail('Недопустимое целое число');return v};
+const nonempty=(v:any,max:number)=>{if(typeof v!=='string'||!v.trim()||v.length>max)fail('Некорректный текст');return v.trim() as string};
+export const hashPassword=(password:string,salt=randomBytes(16).toString('hex'))=>salt+':'+scryptSync(password,salt,64).toString('hex');
+export const verifyPassword=(password:string,stored:string)=>{const [salt,hex]=stored.split(':');return !!salt&&hex?.length===128&&timingSafeEqual(Buffer.from(hex,'hex'),Buffer.from(hashPassword(password,salt).split(':')[1],'hex'))};
+const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
+const MAX=100_000_000_000;
+type DB=Pick<PGlite,'query'|'exec'>;
+type Row={id:string;login:string;password:string;balance:string|number;owner:boolean;blocked:boolean};
+export class Service {
+ db!:PGlite; catalog!:Catalog; items=new Map<string,Item>(); cases=new Map<string,Case>(); media=new Map<string,string>(); testPrices=false;
+ async init(db?:PGlite,catalog?:Catalog){
+  await mkdir(dir(),{recursive:true});this.db=db||new PGlite(join(dir(),'db'));await this.db.waitReady;
+  await this.db.exec(`
+   CREATE TABLE IF NOT EXISTS users(id text PRIMARY KEY,login text UNIQUE NOT NULL,password text NOT NULL,balance bigint NOT NULL DEFAULT 0 CHECK(balance>=0),owner boolean NOT NULL DEFAULT false,blocked boolean NOT NULL DEFAULT false);
+   CREATE UNIQUE INDEX IF NOT EXISTS one_owner ON users(owner) WHERE owner;
+   CREATE TABLE IF NOT EXISTS sessions(token text PRIMARY KEY,uid text NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires timestamptz NOT NULL);
+   CREATE TABLE IF NOT EXISTS inventory(id text PRIMARY KEY,uid text NOT NULL REFERENCES users(id),item text NOT NULL,snapshot jsonb NOT NULL,created timestamptz NOT NULL DEFAULT now());
+   CREATE TABLE IF NOT EXISTS events(id text PRIMARY KEY,uid text REFERENCES users(id),kind text NOT NULL,delta bigint NOT NULL,details jsonb NOT NULL,created timestamptz NOT NULL DEFAULT now());
+   CREATE TABLE IF NOT EXISTS custom_cases(id text PRIMARY KEY,payload jsonb NOT NULL);
+   CREATE TABLE IF NOT EXISTS settings(key text PRIMARY KEY,value jsonb NOT NULL);
+  `);
+  const setting=await this.one<any>(this.db,"SELECT value FROM settings WHERE key='testPrices'");
+  this.testPrices=setting?.value===true;
+  await this.reload(catalog);return this
+ }
+ async reload(catalog?:Catalog){
+  this.catalog=catalog||await loadCatalog();this.items=new Map(this.catalog.items.map(i=>[i.id,i]));this.cases=new Map(this.catalog.cases.map(c=>[c.id,c]));
+  const rows=await this.db.query<{payload:Case}>('SELECT payload FROM custom_cases');
+  for(const {payload} of rows.rows)this.cases.set(payload.id,payload);
+  const media=new Map<string,string>(); for(const item of [...this.items.values(),...this.cases.values()])if(item.image)media.set(mediaKey(item.image),item.image);this.media=media;
+ }
+ async one<T>(db:DB,q:string,params:any[]=[]):Promise<T|undefined>{return (await db.query<T>(q,params)).rows[0]}
+ async log(db:DB,uid:string|null,kind:string,delta=0,details:any={}){await db.query('INSERT INTO events(id,uid,kind,delta,details) VALUES($1,$2,$3,$4,$5)',[randomUUID(),uid,kind,delta,JSON.stringify(details)])}
+ user(row:Row):User{return {id:row.id,login:row.login,balance:Number(row.balance),owner:row.owner,blocked:row.blocked}}
+ // Values from imported median prices remain intact. Fixture values have no monetary meaning and exist only in opt-in local test mode.
+ value(i:Item){return this.testPrices?10000+(parseInt(createHash('sha256').update(i.id).digest('hex').slice(0,6),16)%100000):i.price}
+ casePrice(c:Case){return this.testPrices&&c.official?10000:c.price}
+ async register(login:any,password:any,owner=false):Promise<User>{
+  login=nonempty(login,32).toLowerCase();if(!/^[a-zа-яё0-9_-]{3,32}$/iu.test(login))fail('Логин: 3–32 буквы, цифры, _ или -');
+  if(typeof password!=='string'||password.length<10||password.length>128)fail('Пароль: от 10 до 128 символов');
+  return this.db.transaction(async tx=>{
+   if(await this.one(tx,'SELECT id FROM users WHERE login=$1',[login]))fail('Логин уже занят',409);
+   if(owner&&await this.one(tx,'SELECT id FROM users WHERE owner'))fail('Владелец уже существует',409);
+   const id=randomUUID();await tx.query('INSERT INTO users(id,login,password,owner) VALUES($1,$2,$3,$4)',[id,login,hashPassword(password),owner]);
+   await this.log(tx,id,owner?'owner_created':'register');return {id,login,balance:0,owner,blocked:false}
+  })
+ }
+ async login(login:any,password:any){
+  if(typeof login!=='string'||typeof password!=='string'||password.length>128)fail('Неверный логин или пароль',401);
+  const row=await this.one<Row>(this.db,'SELECT * FROM users WHERE login=$1',[login.toLowerCase()]);
+  if(!row||!verifyPassword(password,row.password)||row.blocked)fail('Неверный логин или пароль либо профиль заблокирован',401);
+  const u=row!;const token=randomBytes(32).toString('base64url');await this.db.query("INSERT INTO sessions VALUES($1,$2,now()+interval '7 days')",[digest(token),u.id]);return {token,user:this.user(u)}
+ }
+ async auth(token?:string):Promise<User>{
+  const r=token&&await this.one<Row>(this.db,'SELECT u.* FROM sessions s JOIN users u ON u.id=s.uid WHERE s.token=$1 AND s.expires>now() AND NOT u.blocked',[digest(token)]);
+  if(!r)fail('Войдите в аккаунт',401);return this.user(r as Row)
+ }
+ async logout(token:string){await this.db.query('DELETE FROM sessions WHERE token=$1',[digest(token)])}
+ requireOwner(u:User){if(!u.owner)fail('Только владелец',403)}
+ async getUser(db:DB,id:string){const r=await this.one<Row>(db,'SELECT * FROM users WHERE id=$1 FOR UPDATE',[id]);if(!r||r.blocked)fail('Профиль недоступен',403);return this.user(r!)}
+ async change(db:DB,id:string,delta:number){
+  const u=await this.getUser(db,id);const b=u.balance+delta;if(!Number.isSafeInteger(b)||b<0||b>MAX)fail(b<0?'Недостаточно тестового баланса':'Лимит тестового баланса');
+  await db.query('UPDATE users SET balance=$1 WHERE id=$2',[b,id]);return b
+ }
+ async credit(login:any,amount:any,actor:string|null=null){
+  const n=int(amount,-MAX,MAX);if(!n)fail('Сумма не должна быть нулевой');
+  return this.db.transaction(async tx=>{const row=await this.one<Row>(tx,'SELECT * FROM users WHERE login=$1',[nonempty(login,32).toLowerCase()]);if(!row)fail('Пользователь не найден',404);
+   const balance=await this.change(tx,row!.id,n);await this.log(tx,row!.id,'admin_balance',n,{actor});return {balance}
+  })
+ }
+ getItem(id:any):Item{if(typeof id!=='string'||!this.items.has(id))fail('Предмет не найден');return this.items.get(id)!}
+ getCase(id:any):Case{if(typeof id!=='string'||!this.cases.has(id))fail('Кейс не найден');const c=this.cases.get(id)!;if(!c.active||!c.complete||!c.drops.length||c.drops.some(d=>!d.variants.length||!Number.isFinite(d.weight)||d.weight<=0))fail('Кейс пока недоступен');return c}
+ async grant(db:DB,uid:string,itemId:string):Promise<Holding>{
+  const item=this.getItem(itemId),snapshot={...item,price:this.value(item)};const id=randomUUID();await db.query('INSERT INTO inventory(id,uid,item,snapshot) VALUES($1,$2,$3,$4)',[id,uid,itemId,JSON.stringify(snapshot)]);return {id,item:publicItem(snapshot),created:new Date().toISOString()}
+ }
+ async held(db:DB,uid:string,ids:any,min:number,max:number){
+  if(!Array.isArray(ids)||ids.length<min||ids.length>max||ids.some(x=>typeof x!=='string')||new Set(ids).size!==ids.length)fail('Выберите допустимое количество разных предметов');
+  const rows=[];for(const id of ids){const r=await this.one<{id:string;snapshot:Item}>(db,'SELECT id,snapshot FROM inventory WHERE id=$1 AND uid=$2 FOR UPDATE',[id,uid]);if(!r)fail('Предмет уже использован или не принадлежит вам');rows.push(r!)}return rows
+ }
+ async remove(db:DB,uid:string,rows:{id:string}[]){for(const r of rows)await db.query('DELETE FROM inventory WHERE uid=$1 AND id=$2',[uid,r.id])}
+ total(rows:{snapshot:Item}[]){if(rows.some(r=>r.snapshot.price===null))fail('У выбранного предмета нет справочной цены');return rows.reduce((a,r)=>a+r.snapshot.price!,0)}
+ async state(uid:string){
+  const u=await this.one<Row>(this.db,'SELECT * FROM users WHERE id=$1',[uid]);
+  if(!u)fail('Профиль не найден',404);
+  const inv=await this.db.query<{id:string;snapshot:Item;created:string}>('SELECT id,snapshot,created FROM inventory WHERE uid=$1 ORDER BY created DESC',[uid]);
+  const events=await this.db.query<any>('SELECT id,kind,delta,details,created FROM events WHERE uid=$1 ORDER BY created DESC LIMIT 100',[uid]);
+  return {user:this.user(u!),inventory:inv.rows.map(r=>({id:r.id,item:publicItem(r.snapshot),created:r.created})),events:events.rows.map(e=>({...e,delta:Number(e.delta)})),testPrices:this.testPrices}
+ }
+ async act(u:User,route:string,d:any){
+  if(!d||typeof d!=='object'||Array.isArray(d))fail('Некорректный запрос');
+  return this.db.transaction(async tx=>{
+   const user=await this.getUser(tx,u.id);if(user.blocked)fail('Заблокировано',403);
+   if(route==='open'){
+    const c=this.getCase(d.case),qty=int(d.quantity,1,5),price=this.casePrice(c);if(price===null)fail('Импортируйте справочные цены');
+    await this.change(tx,u.id,-price!*qty);const items=[];for(let i=0;i<qty;i++)items.push(await this.grant(tx,u.id,draw(c)));
+    await this.log(tx,u.id,'open',-price!*qty,{case:c.name,items});return {items}
+   }
+   if(route==='sell'){
+    const rows=await this.held(tx,u.id,d.ids,1,100),amount=this.total(rows);await this.remove(tx,u.id,rows);await this.change(tx,u.id,amount);await this.log(tx,u.id,'sell',amount,{count:rows.length});return {amount}
+   }
+   if(route==='upgrade'){
+    const rows=await this.held(tx,u.id,d.ids,1,5),sum=this.total(rows),target=this.getItem(d.target),price=this.value(target);
+    if(price===null||price<=sum||sum<=0)fail('Цель должна иметь справочную цену выше стоимости выбранных предметов');
+    const chance=Math.min(9500,Math.floor(sum*10000/price!)),roll=randomInt(10000);
+    if(chance<1)fail('Вероятность слишком мала для тестовой модели');
+    await this.remove(tx,u.id,rows);const item=roll<chance?await this.grant(tx,u.id,target.id):null;
+    const result={success:!!item,item,chance:chance/100,roll:roll/100};await this.log(tx,u.id,'upgrade',0,result);return result
+   }
+   if(route==='contract'){
+    const rows=await this.held(tx,u.id,d.ids,3,10),total=this.total(rows),min=Math.floor(total/2),max=Math.floor(total*1.5);
+    const pool=[...this.items.values()].filter(i=>{const p=this.value(i);return p!==null&&p>=min&&p<=max});
+    if(!pool.length)fail('Нет предметов в диапазоне контракта');await this.remove(tx,u.id,rows);
+    const item=await this.grant(tx,u.id,pool[randomInt(pool.length)].id);await this.log(tx,u.id,'contract',0,{item,min,max});return {item,min,max}
+   }
+   if(route==='battle'){
+    if(!Array.isArray(d.cases)||d.cases.length<1||d.cases.length>5)fail('Выберите 1–5 кейсов');
+    const cs:Case[]=d.cases.map((id:any)=>this.getCase(id));
+    const fmt=d.format,players=({'1v1':2,'1v1v1':3,'1v1v1v1':4,'2v2':4} as Record<string,number>)[fmt];if(![2,3,4].includes(players))fail('Неизвестный формат');
+    if(cs.some(c=>this.casePrice(c)===null))fail('Не хватает справочных цен кейсов');
+    if(cs.some(c=>c.drops.some(x=>x.variants.some(id=>this.value(this.getItem(id))===null))))fail('Для сравнения раундов необходимо импортировать все цены выбранных кейсов или включить тестовые цены');
+    const price=cs.reduce((s,c)=>s+this.casePrice(c)!,0);await this.change(tx,u.id,-price);
+    const rounds=cs.map(c=>({case:c.name,items:Array.from({length:players},()=>this.getItem(draw(c)))}));
+    const scores=Array.from({length:players},(_,i)=>rounds.reduce((sum,r)=>sum+this.value(r.items[i])!,0));
+    const totals=fmt==='2v2'?[scores[0]+scores[1],scores[2]+scores[3]]:scores;
+    const tied=totals.map((x,i)=>x===Math.max(...totals)?i:-1).filter(x=>x>=0),winner=tied[randomInt(tied.length)];
+    const reward=[];if(winner===0){const all=rounds.flatMap(r=>r.items);const awarded=fmt==='2v2'?all.filter((_,i)=>i%2===0):all;for(const i of awarded)reward.push(await this.grant(tx,u.id,i.id))}
+    const result={rounds:rounds.map(r=>({...r,items:r.items.map(i=>publicItem({...i,price:this.value(i)}))})),scores,winner,format:fmt,items:reward};
+    await this.log(tx,u.id,'battle',-price,result);return result
+   }
+   fail('Неизвестная операция',404)
+  })
+ }
+ async saveCase(u:User,d:any){
+  this.requireOwner(u);const name=nonempty(d.name,80),desc=typeof d.description==='string'?d.description.slice(0,500):'';
+  const price=int(d.price,1,MAX);if(!Array.isArray(d.drops)||d.drops.length<2||d.drops.length>100)fail('Нужно 2–100 предметов');
+  const drops=d.drops.map((x:any)=>{const i=this.getItem(x.id);return {group:i.id,variants:[i.id],weight:int(x.weight,1,100000)}});
+  if(new Set(drops.map((x:any)=>x.group)).size!==drops.length||drops.reduce((s:number,x:any)=>s+x.weight,0)!==100000)fail('Шансы уникальных предметов должны суммироваться до 100%');
+  if(d.id&&(!this.cases.has(d.id)||this.cases.get(d.id)?.official))fail('Оригинальные кейсы нельзя изменять');
+  const c:Case={id:d.id||'custom-'+randomUUID(),name,description:desc,image:d.coverItem?this.getItem(d.coverItem).image:null,price,official:false,active:d.active===true,complete:true,drops,probability:'Авторская таблица'};
+  await this.db.transaction(async tx=>{await tx.query('INSERT INTO custom_cases VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload',[c.id,JSON.stringify(c)]);await this.log(tx,u.id,'case_saved',0,{case:c.id,active:c.active})});this.cases.set(c.id,c);if(c.image)this.media.set(mediaKey(c.image),c.image);return publicCase(c)
+ }
+ async testMode(enabled:boolean,actor:string|null){
+  await this.db.transaction(async tx=>{await tx.query("INSERT INTO settings VALUES('testPrices',$1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[JSON.stringify(enabled)]);await this.log(tx,actor,'test_prices',0,{enabled})});
+  this.testPrices=enabled;return {enabled}
+ }
+ async block(u:User,login:string,blocked:boolean){this.requireOwner(u);const r=await this.one<Row>(this.db,'SELECT * FROM users WHERE login=$1',[login]);if(!r||r.owner)fail('Нельзя изменить этот профиль');await this.db.transaction(async tx=>{await tx.query('UPDATE users SET blocked=$1 WHERE id=$2',[blocked,r!.id]);await this.log(tx,u.id,'user_block',0,{login,blocked})});return {blocked}}
+ async admin(u:User){this.requireOwner(u);const users=await this.db.query<Row>('SELECT * FROM users ORDER BY login');const events=await this.db.query<any>('SELECT id,uid,kind,delta,details,created FROM events ORDER BY created DESC LIMIT 200');return {users:users.rows.map(r=>this.user(r)),events:events.rows.map(e=>({...e,delta:Number(e.delta)})),testPrices:this.testPrices}}
+}

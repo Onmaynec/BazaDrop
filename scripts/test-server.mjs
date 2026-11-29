@@ -1,0 +1,10 @@
+import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawn} from 'node:child_process';
+const dir=await mkdtemp(join(tmpdir(),'baza-e2e-'));
+const it=(id,price)=>({id,group:id,name:'Тест '+id,english:'Test '+id,market:'Test '+id,category:'Скины',rarity:'Армейское качество',rarityId:'rarity_rare_weapon',color:'#4b69ff',image:null,price,wear:null,stattrak:false,souvenir:false,minFloat:null,maxFloat:null,paint:null,legacy:false});
+await writeFile(join(dir,'catalog.json'),JSON.stringify({version:1,importedAt:'2026-01-01T00:00:00Z',priceSource:'Тест',priceCount:3,untranslated:0,items:[it('a',200),it('b',1000),it('c',2000)],cases:[{id:'case-test',name:'Тестовый кейс',description:'Тест',image:null,price:100,official:true,complete:true,active:true,probability:'Тест',drops:[{group:'a',variants:['a'],weight:50000},{group:'b',variants:['b'],weight:50000}]}]}));
+const child=spawn(process.execPath,['--import','tsx','server/main.ts'],{env:{...process.env,BAZA_PORT:'8768',BAZA_DATA_DIR:dir},stdio:'inherit'});
+const stop=()=>child.kill('SIGTERM');process.on('SIGTERM',stop);process.on('SIGINT',stop);
+child.on('exit',async code=>{await rm(dir,{recursive:true,force:true});process.exit(code||0)});
