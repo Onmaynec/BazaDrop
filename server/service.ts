@@ -3,9 +3,9 @@ import {randomBytes,randomInt,randomUUID,scryptSync,timingSafeEqual,createHash} 
 import {mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {HttpException} from '@nestjs/common';
-import {dir,draw,loadCatalog,publicCase,publicItem,mediaKey} from './catalog';
-import {CatalogIndex} from './catalog-query';
-import type {Catalog,Case,Item,User,Holding} from './types';
+import {dir,draw,loadCatalog,publicCase,publicItem,mediaKey,allowedMedia} from './catalog';
+import {CatalogIndex,pagination} from './catalog-query';
+import type {Catalog,Case,Item,User,Holding,Event,HistoryPage,ActionKind,OperationReceipt} from './types';
 export const fail=(message:string,status=400):never=>{throw new HttpException(message,status)};
 export const int=(v:any,min:number,max:number):number=>{if(!Number.isSafeInteger(v)||v<min||v>max)fail('Недопустимое целое число');return v};
 const nonempty=(v:any,max:number)=>{if(typeof v!=='string'||!v.trim()||v.length>max)fail('Некорректный текст');return v.trim() as string};
@@ -30,6 +30,9 @@ export class Service {
    CREATE TABLE IF NOT EXISTS requests(uid text NOT NULL REFERENCES users(id),request_id text NOT NULL,payload_hash text NOT NULL,response jsonb NOT NULL,created timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(uid,request_id));
    CREATE INDEX IF NOT EXISTS inventory_user ON inventory(uid,created DESC);
    CREATE INDEX IF NOT EXISTS events_user ON events(uid,created DESC);
+   CREATE INDEX IF NOT EXISTS events_history ON events(uid,created DESC,id DESC);
+   CREATE INDEX IF NOT EXISTS events_history_kind ON events(uid,kind,created DESC,id DESC);
+   CREATE TABLE IF NOT EXISTS history_media(id text PRIMARY KEY,url text NOT NULL);
   `);
   const setting=await this.one<any>(this.db,"SELECT value FROM settings WHERE key='testPrices'");
   this.testPrices=setting?.value===true;
@@ -46,6 +49,8 @@ export class Service {
   const media=new Map<string,string>(); for(const item of [...items.values(),...cases.values()])if(item.image)media.set(mediaKey(item.image),item.image);
   const held=await this.db.query<{snapshot:Item}>('SELECT DISTINCT snapshot FROM inventory');
   for(const {snapshot} of held.rows)if(snapshot.image)media.set(mediaKey(snapshot.image),snapshot.image);
+  const historical=await this.db.query<{id:string;url:string}>('SELECT id,url FROM history_media');
+  for(const {id,url} of historical.rows)if(allowedMedia(url)&&mediaKey(url)===id)media.set(id,url);
   this.index=new CatalogIndex(next.items);this.catalog=next;this.items=items;this.cases=cases;this.media=media;
  }
  async one<T>(db:DB,q:string,params:any[]=[]):Promise<T|undefined>{return (await db.query<T>(q,params)).rows[0]}
@@ -89,8 +94,9 @@ export class Service {
  }
  getItem(id:any):Item{if(typeof id!=='string'||!this.items.has(id))fail('Предмет не найден');return this.items.get(id)!}
  getCase(id:any):Case{if(typeof id!=='string'||!this.cases.has(id))fail('Кейс не найден');const c=this.cases.get(id)!;if(!c.active||!c.complete||!c.drops.length||c.drops.some(d=>!d.variants.length||d.variants.some(id=>!this.items.has(id))||!Number.isFinite(d.weight)||d.weight<=0))fail('Кейс пока недоступен');return c}
+ snapshot(item:Item):Item{return {...item,price:this.value(item),priceOrigin:this.testPrices?'test':item.price===null?'unknown':'market',priceAsOf:this.testPrices?null:this.catalog.priceAsOf||this.catalog.importedAt}}
  async grant(db:DB,uid:string,itemId:string):Promise<Holding>{
-  const item=this.getItem(itemId),snapshot:Item={...item,price:this.value(item),priceOrigin:this.testPrices?'test':item.price===null?'unknown':'market',priceAsOf:this.testPrices?null:this.catalog.priceAsOf||this.catalog.importedAt};const id=randomUUID();await db.query('INSERT INTO inventory(id,uid,item,snapshot) VALUES($1,$2,$3,$4)',[id,uid,itemId,JSON.stringify(snapshot)]);return {id,item:publicItem(snapshot),created:new Date().toISOString()}
+  const snapshot=this.snapshot(this.getItem(itemId));const id=randomUUID();await db.query('INSERT INTO inventory(id,uid,item,snapshot) VALUES($1,$2,$3,$4)',[id,uid,itemId,JSON.stringify(snapshot)]);return {id,item:publicItem(snapshot),created:new Date().toISOString()}
  }
  async held(db:DB,uid:string,ids:any,min:number,max:number){
   if(!Array.isArray(ids)||ids.length<min||ids.length>max||ids.some(x=>typeof x!=='string')||new Set(ids).size!==ids.length)fail('Выберите допустимое количество разных предметов');
@@ -107,17 +113,49 @@ export class Service {
   return {user:this.user(u!),inventory:inv.rows.map(r=>({id:r.id,item:publicItem(r.snapshot),created:r.created})),events:events.rows.map(e=>({...e,delta:Number(e.delta)})),testPrices:this.testPrices}
   })
  }
+ // Исторические снимки неизменяемы, доступны только соответствующему профилю.
+ async history(uid:string,q:Record<string,unknown>):Promise<HistoryPage>{
+  const {offset,limit:requested}=pagination(q),limit=Math.min(50,requested);
+  const kind=q.kind===undefined||q.kind===''?null:q.kind;
+  if(kind!==null&&(typeof kind!=='string'||kind.length>40||! /^[a-z_]+$/.test(kind)))fail('Некорректный тип операции');
+  return this.db.transaction(async tx=>{
+   const params=[uid,kind];
+   const where='uid=$1 AND ($2::text IS NULL OR kind=$2)';
+   const count=await this.one<{count:string|number}>(tx,'SELECT count(*) AS count FROM events WHERE '+where,params);
+   const entries=await tx.query<Event>(`SELECT id,kind,delta,created,jsonb_strip_nulls(jsonb_build_object('case',details->'case','success',details->'success','count',details->'count','quantity',details->'quantity','format',details->'format','receipt',details->'receipt','winner',details->'winner')) AS details FROM events WHERE ${where} ORDER BY created DESC,id DESC LIMIT $3 OFFSET $4`,[...params,limit,offset]);
+   const kinds=await tx.query<{kind:string}>('SELECT DISTINCT kind FROM events WHERE uid=$1 ORDER BY kind',[uid]);
+   return {total:Number(count?.count||0),limit,offset,events:entries.rows.map(e=>({...e,delta:Number(e.delta)})),kinds:kinds.rows.map(e=>e.kind)}
+  })
+ }
+ async historyDetail(uid:string,id:string):Promise<Event>{
+  const row=await this.one<Event>(this.db,'SELECT id,kind,delta,details,created FROM events WHERE uid=$1 AND id=$2',[uid,id]);
+  if(!row)fail('Операция не найдена',404);return {...row!,delta:Number(row!.delta)};
+ }
+ async recordAction<T extends object>(tx:DB,u:User,route:ActionKind,result:T,priceMode:OperationReceipt['priceMode']){
+  const after=await this.getUser(tx,u.id),receipt:OperationReceipt={id:randomUUID(),kind:route,created:new Date().toISOString(),balanceBefore:u.balance,balanceAfter:after.balance,priceMode};
+  const details={...result,receipt};
+  // Храним URL отдельно от публичного результата, чтобы старые карточки
+  // не теряли изображения после обмена предмета или обновления каталога.
+  const keys=new Set<string>();
+  const visit=(v:unknown)=>{if(!v||typeof v!=='object')return;if(Array.isArray(v)){v.forEach(visit);return}for(const [key,value] of Object.entries(v)){if(key==='image'&&typeof value==='string'&&/^\/api\/media\/[a-f0-9]{64}$/.test(value))keys.add(value.slice(11));else visit(value)}};
+  visit(result);
+  for(const key of keys){const url=this.media.get(key);if(url&&allowedMedia(url))await tx.query('INSERT INTO history_media(id,url) VALUES($1,$2) ON CONFLICT(id) DO NOTHING',[key,url])}
+  await tx.query('INSERT INTO events(id,uid,kind,delta,details,created) VALUES($1,$2,$3,$4,$5,$6)',[receipt.id,u.id,route,after.balance-u.balance,JSON.stringify(details),receipt.created]);
+  return details;
+ }
  async act(u:User,route:string,d:any,requestId?:string){
   if(!d||typeof d!=='object'||Array.isArray(d))fail('Некорректный запрос');
   if(requestId!==undefined&&(typeof requestId!=='string'||!/^[a-zA-Z0-9_-]{16,80}$/.test(requestId)))fail('Некорректный идентификатор операции');
   const payloadHash=digest(route+':'+JSON.stringify(d));
   return this.db.transaction(async tx=>{
-   await this.getUser(tx,u.id);
+   const current=await this.getUser(tx,u.id);
    if(requestId){
-    const old=await this.one<{payload_hash:string;response:Awaited<ReturnType<Service['executeAction']>>}>(tx,'SELECT payload_hash,response FROM requests WHERE uid=$1 AND request_id=$2',[u.id,requestId]);
+    const old=await this.one<{payload_hash:string;response:Awaited<ReturnType<Service['executeAction']>>&{receipt?:OperationReceipt}}>(tx,'SELECT payload_hash,response FROM requests WHERE uid=$1 AND request_id=$2',[u.id,requestId]);
     if(old){if(old.payload_hash!==payloadHash)fail('Идентификатор уже использован для другого запроса',409);return old.response}
    }
-   const result=await this.executeAction(tx,u,route,d);
+   const priceMode=this.testPrices?'test':'reference';
+   const action=await this.executeAction(tx,current,route,d);
+   const result=await this.recordAction(tx,current,route as ActionKind,action,priceMode);
    if(requestId)await tx.query('INSERT INTO requests(uid,request_id,payload_hash,response) VALUES($1,$2,$3,$4)',[u.id,requestId,payloadHash,JSON.stringify(result)]);
    return result
   })
@@ -126,10 +164,10 @@ export class Service {
    if(route==='open'){
     const c=this.getCase(d.case),qty=int(d.quantity,1,5),price=this.casePrice(c);if(price===null)fail('Импортируйте справочные цены');
     await this.change(tx,u.id,-price!*qty);const items=[];for(let i=0;i<qty;i++)items.push(await this.grant(tx,u.id,draw(c)));
-    await this.log(tx,u.id,'open',-price!*qty,{case:c.name,items});return {items}
+    return {case:c.name,quantity:qty,unitPrice:price,items};
    }
    if(route==='sell'){
-    const rows=await this.held(tx,u.id,d.ids,1,100),amount=this.total(rows);await this.remove(tx,u.id,rows);await this.change(tx,u.id,amount);await this.log(tx,u.id,'sell',amount,{count:rows.length});return {amount}
+    const rows=await this.held(tx,u.id,d.ids,1,100),amount=this.total(rows);await this.remove(tx,u.id,rows);await this.change(tx,u.id,amount);return {amount,count:rows.length,inputs:rows.map(r=>publicItem(r.snapshot))};
    }
    if(route==='upgrade'){
     const rows=await this.held(tx,u.id,d.ids,1,5),sum=this.total(rows),target=this.getItem(d.target),price=this.value(target);
@@ -137,13 +175,13 @@ export class Service {
     const chance=Math.min(9500,Math.floor(sum*10000/price!)),roll=randomInt(10000);
     if(chance<1)fail('Вероятность слишком мала для тестовой модели');
     await this.remove(tx,u.id,rows);const item=roll<chance?await this.grant(tx,u.id,target.id):null;
-    const result={success:!!item,item,chance:chance/100,roll:roll/100};await this.log(tx,u.id,'upgrade',0,result);return result
+    return {success:!!item,item,chance:chance/100,roll:roll/100,inputs:rows.map(r=>publicItem(r.snapshot)),target:publicItem(this.snapshot(target))};
    }
    if(route==='contract'){
     const rows=await this.held(tx,u.id,d.ids,3,10),total=this.total(rows),min=Math.floor(total/2),max=Math.floor(total*1.5);
     const pool=[...this.items.values()].filter(i=>{const p=this.value(i);return p!==null&&p>=min&&p<=max});
     if(!pool.length)fail('Нет предметов в диапазоне контракта');await this.remove(tx,u.id,rows);
-    const item=await this.grant(tx,u.id,pool[randomInt(pool.length)].id);await this.log(tx,u.id,'contract',0,{item,min,max});return {item,min,max}
+    const item=await this.grant(tx,u.id,pool[randomInt(pool.length)].id);return {item,min,max,inputs:rows.map(r=>publicItem(r.snapshot))};
    }
    if(route==='battle'){
     if(!Array.isArray(d.cases)||d.cases.length<1||d.cases.length>5)fail('Выберите 1–5 кейсов');
@@ -152,13 +190,13 @@ export class Service {
     if(cs.some(c=>this.casePrice(c)===null))fail('Не хватает справочных цен кейсов');
     if(cs.some(c=>c.drops.some(x=>x.variants.some(id=>this.value(this.getItem(id))===null))))fail('Для сравнения раундов необходимо импортировать все цены выбранных кейсов или включить тестовые цены');
     const price=cs.reduce((s,c)=>s+this.casePrice(c)!,0);await this.change(tx,u.id,-price);
-    const rounds=cs.map(c=>({case:c.name,items:Array.from({length:players},()=>this.getItem(draw(c)))}));
+    const rounds=cs.map(c=>({case:c.name,price:this.casePrice(c),items:Array.from({length:players},()=>this.getItem(draw(c)))}));
     const scores=Array.from({length:players},(_,i)=>rounds.reduce((sum,r)=>sum+this.value(r.items[i])!,0));
     const totals=fmt==='2v2'?[scores[0]+scores[1],scores[2]+scores[3]]:scores;
     const tied=totals.map((x,i)=>x===Math.max(...totals)?i:-1).filter(x=>x>=0),winner=tied[randomInt(tied.length)];
     const reward=[];if(winner===0){const all=rounds.flatMap(r=>r.items);const awarded=fmt==='2v2'?all.filter((_,i)=>i%2===0):all;for(const i of awarded)reward.push(await this.grant(tx,u.id,i.id))}
-    const result={rounds:rounds.map(r=>({...r,items:r.items.map(i=>publicItem({...i,price:this.value(i)}))})),scores,winner,format:fmt,items:reward};
-    await this.log(tx,u.id,'battle',-price,result);return result
+    const result={rounds:rounds.map(r=>({...r,items:r.items.map(i=>publicItem(this.snapshot(i)))})),scores,winner,format:fmt,items:reward};
+    return result
    }
    return fail('Неизвестная операция',404)
  }

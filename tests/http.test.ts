@@ -16,7 +16,7 @@ test('HTTP: запуск, неизвестные цены, повтор опер
  const call=async(path:string,data?:any,headers:Record<string,string>={})=>fetch(base+path,{headers:{...headers,...(data===undefined?{}:{'Content-Type':'application/json'})},...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)})});
  try{
   let healthy=false;for(let i=0;i<100;i++){if(child.exitCode!==null)throw Error('Сервер завершился');try{if((await call('health')).ok){healthy=true;break}}catch{}await new Promise(r=>setTimeout(r,100))}assert.ok(healthy);
-  assert.equal((await (await call('health')).json()).version,'0.3.0');
+  assert.equal((await (await call('health')).json()).version,'0.4.0');
   const result=await (await call('catalog?min=0')).json();assert.equal(result.total,6);assert.ok(result.items.some((x:any)=>x.price===null));
   const filtered=await (await call('catalog?quality=stattrak&q=Test&wear='+encodeURIComponent('Прямо с завода'))).json();
   assert.equal(filtered.total,1);assert.equal(filtered.items[0].id,'a-st');assert.ok(filtered.wears.includes('Прямо с завода'));
@@ -42,6 +42,14 @@ test('HTTP: запуск, неизвестные цены, повтор опер
   const payload={case:'case-test',quantity:1},head={...auth,'X-Request-Id':'http-request-abcdefgh'};
   const a=await (await call('play/open',payload,head)).json(),b=await (await call('play/open',payload,head)).json();
   assert.deepEqual(a.result,b.result);assert.equal(b.state.user.balance,900);assert.equal(b.state.inventory.length,1);
+  assert.equal(a.result.receipt.balanceBefore,1000);assert.equal(a.result.receipt.balanceAfter,900);
+  assert.equal((await call('history')).status,401);
+  const history=await (await call('history?kind=open&limit=1',undefined,auth)).json();
+  assert.equal(history.total,1);assert.equal(history.events[0].id,a.result.receipt.id);
+  const path='history/'+a.result.receipt.id;
+  assert.equal((await call(path,undefined,ownerAuth)).status,404);
+  assert.deepEqual((await (await call(path,undefined,auth)).json()).details,a.result);
+  assert.equal((await call('history?kind=open&kind=sell',undefined,auth)).status,400);
   assert.equal((await call('play/open',{...payload,quantity:2},head)).status,409);
  }finally{child.kill('SIGTERM');await Promise.race([once(child,'exit'),new Promise(r=>setTimeout(r,3000))]);if(child.exitCode===null)child.kill('SIGKILL');await rm(root,{recursive:true,force:true});await rm(root+'.database.lock',{force:true})}
 });

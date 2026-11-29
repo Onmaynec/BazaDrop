@@ -5,3 +5,7 @@ export interface Catalog {version:number;importedAt:string;priceSource:string;pr
 export interface User {id:string;login:string;balance:number;owner:boolean;blocked:boolean}
 export interface Holding {id:string;item:Item;created:string}
 export interface Event {id:string;kind:string;delta:number;details:any;created:string}
+
+export type ActionKind='open'|'sell'|'upgrade'|'contract'|'battle';
+export interface OperationReceipt {id:string;kind:ActionKind;created:string;balanceBefore:number;balanceAfter:number;priceMode:'test'|'reference'}
+export interface HistoryPage {total:number;offset:number;limit:number;events:Event[];kinds:string[]}
