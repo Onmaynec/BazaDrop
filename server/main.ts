@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {spawn} from 'node:child_process';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {writeFile,readFile,unlink,mkdir} from 'node:fs/promises';
+import {acquireLock} from '../lib/storage.mjs';
 import {Server} from 'socket.io';
 import {Service,fail,int} from './service';
 import {dir,localMedia,publicItem,publicCase} from './catalog';
@@ -14,28 +15,29 @@ const PORT=Number(process.env.BAZA_PORT||8766);
 if(!Number.isInteger(PORT)||PORT<1024||PORT>65535)throw Error('Некорректный порт');
 const token=randomBytes(32).toString('hex');
 const allowed=new Set(['127.0.0.1:'+PORT,'localhost:'+PORT]);
+const origins=new Set([...allowed].map(h=>'http://'+h));
 const bearer=(r:Request)=>r.headers.authorization?.startsWith('Bearer ')?r.headers.authorization.slice(7):undefined;
 let io:Server;
 const rates=new Map<string,{count:number;expires:number}>();
 function limit(key:string,max:number){const now=Date.now(),e=rates.get(key);if(!e||e.expires<now){rates.set(key,{count:1,expires:now+60000});return}if(++e.count>max)fail('Слишком много запросов. Подождите минуту.',429)}
-function localAdmin(r:Request){const v=r.headers['x-local-admin'];if(typeof v!=='string'||v.length!==token.length||!timingSafeEqual(Buffer.from(v),Buffer.from(token)))fail('Требуется локальная консоль',403)}
+function localAdmin(r:Request){const v=r.headers['x-local-admin'];if(typeof v!=='string'||! /^[a-f0-9]{64}$/.test(v)||!timingSafeEqual(Buffer.from(v),Buffer.from(token)))fail('Требуется локальная консоль',403)}
 @Controller('api')
 class Api {
- @Get('health') health(){return {status:'ok',local:true,version:'0.1.0',catalog:service.catalog.items.length}}
+ @Get('health') health(){return {status:'ok',local:true,version:'0.2.0',catalog:service.catalog.items.length}}
  @Get('catalog') catalog(@Query() q:any){
-  const search=String(q.q||'').trim().toLowerCase().slice(0,100),cat=String(q.category||''),limitN=Math.min(100,Math.max(1,Number(q.limit)||32)),offset=Math.max(0,Number(q.offset)||0);
+  const search=String(q.q||'').trim().toLowerCase().slice(0,100),cat=String(q.category||''),limitN=Math.min(100,Math.max(1,Math.floor(Number(q.limit)||32))),offset=Math.min(1_000_000,Math.max(0,Math.floor(Number(q.offset)||0)));
   let filtered=[...service.items.values()].filter(i=>(!cat||i.category===cat)&&(!search||i.name.toLowerCase().includes(search)||i.english.toLowerCase().includes(search)));
   if(q.price==='yes')filtered=filtered.filter(i=>service.value(i)!==null);
-  if(q.min&&Number.isFinite(Number(q.min)))filtered=filtered.filter(i=>service.value(i)!==null&&service.value(i)!>=Number(q.min));
+  if(Number(q.min)>0&&Number.isFinite(Number(q.min)))filtered=filtered.filter(i=>service.value(i)!==null&&service.value(i)!>=Number(q.min));
   if(q.sort==='price')filtered.sort((a,b)=>(service.value(a)??Infinity)-(service.value(b)??Infinity));
-  return {total:filtered.length,items:filtered.slice(offset,offset+limitN).map(i=>publicItem({...i,price:service.value(i)})),categories:[...new Set(service.catalog.items.map(i=>i.category))],meta:{importedAt:service.catalog.importedAt,priceSource:service.catalog.priceSource,priceCount:service.catalog.priceCount,untranslated:service.catalog.untranslated,testPrices:service.testPrices}}
+  return {total:filtered.length,items:filtered.slice(offset,offset+limitN).map(i=>publicItem({...i,price:service.value(i)})),categories:[...new Set(service.catalog.items.map(i=>i.category))],meta:{importedAt:service.catalog.importedAt,priceSource:service.catalog.priceSource,priceCount:service.catalog.priceCount,priceStatus:service.catalog.priceStatus||'legacy',priceAsOf:service.catalog.priceAsOf||null,untranslated:service.catalog.untranslated,testPrices:service.testPrices}}
  }
  @Get('cases') async cases(@Req() r:Request){const t=bearer(r);const owner=t?await service.auth(t).then(u=>u.owner).catch(()=>false):false;return [...service.cases.values()].filter(c=>c.official||c.active||owner).map(c=>publicCase({...c,price:service.casePrice(c)}))}
  @Get('cases/:id') async detail(@Param('id') id:string,@Req() r:Request){
   const c=service.cases.get(id);if(!c)fail('Кейс не найден',404);
   if(!c!.official&&!c!.active){const t=bearer(r);if(!t||!(await service.auth(t)).owner)fail('Кейс не найден',404)}
   const sum=c!.drops.reduce((s,d)=>s+d.weight,0);
-  return {case:publicCase({...c!,price:service.casePrice(c!)}),drops:c!.drops.map(d=>{const i=service.getItem(d.variants[0]);return {item:publicItem({...i,price:service.value(i)}),chance:d.weight/sum*100,variants:d.variants.length}})}
+  return {case:publicCase({...c!,price:service.casePrice(c!)}),drops:c!.drops.filter(d=>service.items.has(d.variants[0])).map(d=>{const i=service.getItem(d.variants[0]);return {item:publicItem({...i,price:service.value(i)}),chance:d.weight/sum*100,variants:d.variants.length}})}
  }
  @Get('media/:id') async media(@Param('id') id:string,@Res() r:Response){
   const url=service.media.get(id);if(!url)return r.status(404).end();
@@ -45,7 +47,7 @@ class Api {
  @Post('login') async login(@Body() d:any){limit('login',20);return service.login(d.login,d.password)}
  @Post('logout') async logout(@Req() r:Request){await service.auth(bearer(r));await service.logout(bearer(r)!);return {ok:true}}
  @Get('state') async state(@Req() r:Request){const u=await service.auth(bearer(r));return service.state(u.id)}
- @Post('play/:mode') async play(@Req() r:Request,@Param('mode') mode:string,@Body() d:any){const u=await service.auth(bearer(r));const result=await service.act(u,mode,d);io.emit('refresh');return {result,state:await service.state(u.id)}}
+ @Post('play/:mode') async play(@Req() r:Request,@Param('mode') mode:string,@Body() d:any){const u=await service.auth(bearer(r));const result=await service.act(u,mode,d,typeof r.headers['x-request-id']==='string'?r.headers['x-request-id']:undefined);io.emit('refresh');return {result,state:await service.state(u.id)}}
  @Get('admin') async admin(@Req() r:Request){return service.admin(await service.auth(bearer(r)))}
  @Post('admin/cases') async save(@Req() r:Request,@Body() d:any){const c=await service.saveCase(await service.auth(bearer(r)),d);io.emit('refresh');return c}
  @Post('admin/balance') async balance(@Req() r:Request,@Body() d:any){const u=await service.auth(bearer(r));service.requireOwner(u);const result=await service.credit(d.login,d.amount,u.id);io.emit('refresh');return result}
@@ -63,11 +65,14 @@ class Api {
  }
 }
 @Module({controllers:[Api]}) class AppModule {}
+const release=await acquireLock(dir());
+let app:Awaited<ReturnType<typeof NestFactory.create>>|undefined;
+try {
 await service.init();
-const app=await NestFactory.create(AppModule,{cors:false});
+app=await NestFactory.create(AppModule,{cors:false});
 const expressApp=app.getHttpAdapter().getInstance();
 app.use((r:Request,res:Response,next:NextFunction)=>{
- if(!allowed.has(r.headers.host||'')||(r.headers.origin&&!allowed.has(r.headers.origin.replace(/^http:\/\//,''))))return res.status(403).json({message:'Только локальный доступ'});
+ if(!allowed.has(r.headers.host||'')||(r.headers.origin&&!origins.has(r.headers.origin)))return res.status(403).json({message:'Только локальный доступ'});
  res.set('X-Content-Type-Options','nosniff');res.set('Referrer-Policy','no-referrer');res.set('X-Frame-Options','DENY');
  res.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'");
  if(r.path.startsWith('/api/')&&!r.path.startsWith('/api/media/'))res.set('Cache-Control','no-store');
@@ -79,9 +84,13 @@ expressApp.use(express.static(join(process.cwd(),'dist'),{index:false,dotfiles:'
 expressApp.get('/',(_r:Request,res:Response)=>res.sendFile(join(process.cwd(),'dist/index.html')));
 expressApp.get('/admin',(_r:Request,res:Response)=>res.sendFile(join(process.cwd(),'dist/index.html')));
 await app.init();
-io=new Server(app.getHttpServer(),{allowRequest:(r,cb)=>cb(null,allowed.has(r.headers.host||'')&&(!r.headers.origin||allowed.has(r.headers.origin.replace(/^http:\/\//,''))))});
+io=new Server(app.getHttpServer(),{allowRequest:(r,cb)=>cb(null,allowed.has(r.headers.host||'')&&(!r.headers.origin||origins.has(r.headers.origin)))});
 await app.listen(PORT,'127.0.0.1');await mkdir(dir(),{recursive:true});await writeFile(join(dir(),'console.token'),token,{mode:0o600});
 console.log('BAZA DROP · http://127.0.0.1:'+PORT+' · только локальный режим');
 if(process.env.BAZA_OPEN_BROWSER==='1'&&process.platform==='win32')spawn('cmd.exe',['/c','start','','http://127.0.0.1:'+PORT],{detached:true,stdio:'ignore'}).unref();
-const stop=async()=>{io.close();await app.close();await service.db.close();await unlink(join(dir(),'console.token')).catch(()=>{});process.exit(0)};
+let stopping=false;
+const stop=async()=>{if(stopping)return;stopping=true;try{
+ await new Promise<void>(resolve=>io.close(()=>resolve()));await app?.close().catch(()=>{});await service.db.close();await unlink(join(dir(),'console.token')).catch(()=>{});
+ }finally{await release();process.exit(0)}};
 process.once('SIGINT',stop);process.once('SIGTERM',stop);
+}catch(e){await app?.close().catch(()=>{});await service.db?.close().catch(()=>{});await release();throw e}

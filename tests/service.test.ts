@@ -61,3 +61,27 @@ test('Блокировка отзывает доступ и не затраги�
  await assert.rejects(s.block(owner,owner.login,true),/Нельзя/);
 });
 test('Границы таблицы случайного выбора',()=>{const c=fixture().cases[0];assert.equal(draw(c,()=>0),'a');assert.equal(draw(c,max=>max-1),'b')});
+test('Повтор запроса не списывает баланс и не повторяет дроп',async()=>{
+ await s.credit(user.login,1000);const balance=(await s.state(user.id)).user.balance;
+ const key='unique-replay-test-001',payload={case:'case-test',quantity:1};
+ const [a,b]=await Promise.all([s.act(user,'open',payload,key),s.act(user,'open',payload,key)]);
+ assert.deepEqual(a,b);assert.equal((await s.state(user.id)).user.balance,balance-100);
+ await assert.rejects(s.act(user,'open',{...payload,quantity:2},key),/Идентификатор уже использован/);
+});
+test('Блокировка отзывает сессию навсегда, даже после разблокировки',async()=>{
+ await s.block(owner,other.login,false);const {token}=await s.login(other.login,'test-password-123');
+ await s.block(owner,other.login,true);await s.block(owner,other.login,false);await assert.rejects(s.auth(token),/Войдите/);
+});
+test('При смене режима цены снимки инвентаря не переоцениваются',async()=>{
+ await s.testMode(true,owner.id);await s.credit(user.login,100000);
+ const a=await s.act(user,'open',{case:'case-test',quantity:1});
+ assert.ok(a&&'items' in a);const h=a.items![0];assert.equal(h.item.priceOrigin,'test');
+ await s.testMode(false,owner.id);const existing=(await s.state(user.id)).inventory.find(x=>x.id===h.id);assert.equal(existing?.item.price,h.item.price);assert.equal(existing?.item.priceOrigin,'test');
+});
+test('Перечитывание каталога отключает авторский кейс с исчезнувшим предметом, инвентарь сохранён',async()=>{
+ const c=await s.saveCase(owner,{name:'Согласованный тест на миграцию',price:100,active:true,drops:[{id:'a',weight:50000},{id:'d',weight:50000}]});
+ const before=(await s.state(user.id)).inventory;
+ const next=fixture();next.items=next.items.filter(x=>x.id!=='d');next.priceCount=next.items.length;
+ await s.reload(next);assert.equal(s.cases.get(c.id)?.complete,false);await assert.rejects(s.act(user,'open',{case:c.id,quantity:1}),/недоступен/);
+ assert.deepEqual((await s.state(user.id)).inventory,before);await s.reload(fixture());assert.equal(s.cases.get(c.id)?.complete,true);
+});

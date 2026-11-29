@@ -26,16 +26,26 @@ export class Service {
    CREATE TABLE IF NOT EXISTS events(id text PRIMARY KEY,uid text REFERENCES users(id),kind text NOT NULL,delta bigint NOT NULL,details jsonb NOT NULL,created timestamptz NOT NULL DEFAULT now());
    CREATE TABLE IF NOT EXISTS custom_cases(id text PRIMARY KEY,payload jsonb NOT NULL);
    CREATE TABLE IF NOT EXISTS settings(key text PRIMARY KEY,value jsonb NOT NULL);
+   CREATE TABLE IF NOT EXISTS requests(uid text NOT NULL REFERENCES users(id),request_id text NOT NULL,payload_hash text NOT NULL,response jsonb NOT NULL,created timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(uid,request_id));
+   CREATE INDEX IF NOT EXISTS inventory_user ON inventory(uid,created DESC);
+   CREATE INDEX IF NOT EXISTS events_user ON events(uid,created DESC);
   `);
   const setting=await this.one<any>(this.db,"SELECT value FROM settings WHERE key='testPrices'");
   this.testPrices=setting?.value===true;
   await this.reload(catalog);return this
  }
  async reload(catalog?:Catalog){
-  this.catalog=catalog||await loadCatalog();this.items=new Map(this.catalog.items.map(i=>[i.id,i]));this.cases=new Map(this.catalog.cases.map(c=>[c.id,c]));
+  // Подготовить целиком новую версию, затем заменить ссылки одним шагом.
+  const next=catalog||await loadCatalog(),items=new Map(next.items.map(i=>[i.id,i])),cases=new Map(next.cases.map(c=>[c.id,c]));
   const rows=await this.db.query<{payload:Case}>('SELECT payload FROM custom_cases');
-  for(const {payload} of rows.rows)this.cases.set(payload.id,payload);
-  const media=new Map<string,string>(); for(const item of [...this.items.values(),...this.cases.values()])if(item.image)media.set(mediaKey(item.image),item.image);this.media=media;
+  for(const {payload} of rows.rows){
+   const missing=payload.drops.flatMap(d=>d.variants.filter(id=>!items.has(id)));
+   cases.set(payload.id,{...payload,complete:!missing.length,missing});
+  }
+  const media=new Map<string,string>(); for(const item of [...items.values(),...cases.values()])if(item.image)media.set(mediaKey(item.image),item.image);
+  const held=await this.db.query<{snapshot:Item}>('SELECT DISTINCT snapshot FROM inventory');
+  for(const {snapshot} of held.rows)if(snapshot.image)media.set(mediaKey(snapshot.image),snapshot.image);
+  this.catalog=next;this.items=items;this.cases=cases;this.media=media;
  }
  async one<T>(db:DB,q:string,params:any[]=[]):Promise<T|undefined>{return (await db.query<T>(q,params)).rows[0]}
  async log(db:DB,uid:string|null,kind:string,delta=0,details:any={}){await db.query('INSERT INTO events(id,uid,kind,delta,details) VALUES($1,$2,$3,$4,$5)',[randomUUID(),uid,kind,delta,JSON.stringify(details)])}
@@ -77,9 +87,9 @@ export class Service {
   })
  }
  getItem(id:any):Item{if(typeof id!=='string'||!this.items.has(id))fail('Предмет не найден');return this.items.get(id)!}
- getCase(id:any):Case{if(typeof id!=='string'||!this.cases.has(id))fail('Кейс не найден');const c=this.cases.get(id)!;if(!c.active||!c.complete||!c.drops.length||c.drops.some(d=>!d.variants.length||!Number.isFinite(d.weight)||d.weight<=0))fail('Кейс пока недоступен');return c}
+ getCase(id:any):Case{if(typeof id!=='string'||!this.cases.has(id))fail('Кейс не найден');const c=this.cases.get(id)!;if(!c.active||!c.complete||!c.drops.length||c.drops.some(d=>!d.variants.length||d.variants.some(id=>!this.items.has(id))||!Number.isFinite(d.weight)||d.weight<=0))fail('Кейс пока недоступен');return c}
  async grant(db:DB,uid:string,itemId:string):Promise<Holding>{
-  const item=this.getItem(itemId),snapshot={...item,price:this.value(item)};const id=randomUUID();await db.query('INSERT INTO inventory(id,uid,item,snapshot) VALUES($1,$2,$3,$4)',[id,uid,itemId,JSON.stringify(snapshot)]);return {id,item:publicItem(snapshot),created:new Date().toISOString()}
+  const item=this.getItem(itemId),snapshot:Item={...item,price:this.value(item),priceOrigin:this.testPrices?'test':item.price===null?'unknown':'market',priceAsOf:this.testPrices?null:this.catalog.priceAsOf||this.catalog.importedAt};const id=randomUUID();await db.query('INSERT INTO inventory(id,uid,item,snapshot) VALUES($1,$2,$3,$4)',[id,uid,itemId,JSON.stringify(snapshot)]);return {id,item:publicItem(snapshot),created:new Date().toISOString()}
  }
  async held(db:DB,uid:string,ids:any,min:number,max:number){
   if(!Array.isArray(ids)||ids.length<min||ids.length>max||ids.some(x=>typeof x!=='string')||new Set(ids).size!==ids.length)fail('Выберите допустимое количество разных предметов');
@@ -88,16 +98,30 @@ export class Service {
  async remove(db:DB,uid:string,rows:{id:string}[]){for(const r of rows)await db.query('DELETE FROM inventory WHERE uid=$1 AND id=$2',[uid,r.id])}
  total(rows:{snapshot:Item}[]){if(rows.some(r=>r.snapshot.price===null))fail('У выбранного предмета нет справочной цены');return rows.reduce((a,r)=>a+r.snapshot.price!,0)}
  async state(uid:string){
-  const u=await this.one<Row>(this.db,'SELECT * FROM users WHERE id=$1',[uid]);
-  if(!u)fail('Профиль не найден',404);
-  const inv=await this.db.query<{id:string;snapshot:Item;created:string}>('SELECT id,snapshot,created FROM inventory WHERE uid=$1 ORDER BY created DESC',[uid]);
-  const events=await this.db.query<any>('SELECT id,kind,delta,details,created FROM events WHERE uid=$1 ORDER BY created DESC LIMIT 100',[uid]);
-  return {user:this.user(u!),inventory:inv.rows.map(r=>({id:r.id,item:publicItem(r.snapshot),created:r.created})),events:events.rows.map(e=>({...e,delta:Number(e.delta)})),testPrices:this.testPrices}
- }
- async act(u:User,route:string,d:any){
-  if(!d||typeof d!=='object'||Array.isArray(d))fail('Некорректный запрос');
   return this.db.transaction(async tx=>{
-   const user=await this.getUser(tx,u.id);if(user.blocked)fail('Заблокировано',403);
+  const u=await this.one<Row>(tx,'SELECT * FROM users WHERE id=$1',[uid]);
+  if(!u)fail('Профиль не найден',404);
+  const inv=await tx.query<{id:string;snapshot:Item;created:string}>('SELECT id,snapshot,created FROM inventory WHERE uid=$1 ORDER BY created DESC',[uid]);
+  const events=await tx.query<any>('SELECT id,kind,delta,details,created FROM events WHERE uid=$1 ORDER BY created DESC LIMIT 100',[uid]);
+  return {user:this.user(u!),inventory:inv.rows.map(r=>({id:r.id,item:publicItem(r.snapshot),created:r.created})),events:events.rows.map(e=>({...e,delta:Number(e.delta)})),testPrices:this.testPrices}
+  })
+ }
+ async act(u:User,route:string,d:any,requestId?:string){
+  if(!d||typeof d!=='object'||Array.isArray(d))fail('Некорректный запрос');
+  if(requestId!==undefined&&(typeof requestId!=='string'||!/^[a-zA-Z0-9_-]{16,80}$/.test(requestId)))fail('Некорректный идентификатор операции');
+  const payloadHash=digest(route+':'+JSON.stringify(d));
+  return this.db.transaction(async tx=>{
+   await this.getUser(tx,u.id);
+   if(requestId){
+    const old=await this.one<{payload_hash:string;response:Awaited<ReturnType<Service['executeAction']>>}>(tx,'SELECT payload_hash,response FROM requests WHERE uid=$1 AND request_id=$2',[u.id,requestId]);
+    if(old){if(old.payload_hash!==payloadHash)fail('Идентификатор уже использован для другого запроса',409);return old.response}
+   }
+   const result=await this.executeAction(tx,u,route,d);
+   if(requestId)await tx.query('INSERT INTO requests(uid,request_id,payload_hash,response) VALUES($1,$2,$3,$4)',[u.id,requestId,payloadHash,JSON.stringify(result)]);
+   return result
+  })
+ }
+ async executeAction(tx:DB,u:User,route:string,d:any){
    if(route==='open'){
     const c=this.getCase(d.case),qty=int(d.quantity,1,5),price=this.casePrice(c);if(price===null)fail('Импортируйте справочные цены');
     await this.change(tx,u.id,-price!*qty);const items=[];for(let i=0;i<qty;i++)items.push(await this.grant(tx,u.id,draw(c)));
@@ -135,8 +159,7 @@ export class Service {
     const result={rounds:rounds.map(r=>({...r,items:r.items.map(i=>publicItem({...i,price:this.value(i)}))})),scores,winner,format:fmt,items:reward};
     await this.log(tx,u.id,'battle',-price,result);return result
    }
-   fail('Неизвестная операция',404)
-  })
+   return fail('Неизвестная операция',404)
  }
  async saveCase(u:User,d:any){
   this.requireOwner(u);const name=nonempty(d.name,80),desc=typeof d.description==='string'?d.description.slice(0,500):'';
@@ -151,6 +174,6 @@ export class Service {
   await this.db.transaction(async tx=>{await tx.query("INSERT INTO settings VALUES('testPrices',$1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[JSON.stringify(enabled)]);await this.log(tx,actor,'test_prices',0,{enabled})});
   this.testPrices=enabled;return {enabled}
  }
- async block(u:User,login:string,blocked:boolean){this.requireOwner(u);const r=await this.one<Row>(this.db,'SELECT * FROM users WHERE login=$1',[login]);if(!r||r.owner)fail('Нельзя изменить этот профиль');await this.db.transaction(async tx=>{await tx.query('UPDATE users SET blocked=$1 WHERE id=$2',[blocked,r!.id]);await this.log(tx,u.id,'user_block',0,{login,blocked})});return {blocked}}
- async admin(u:User){this.requireOwner(u);const users=await this.db.query<Row>('SELECT * FROM users ORDER BY login');const events=await this.db.query<any>('SELECT id,uid,kind,delta,details,created FROM events ORDER BY created DESC LIMIT 200');return {users:users.rows.map(r=>this.user(r)),events:events.rows.map(e=>({...e,delta:Number(e.delta)})),testPrices:this.testPrices}}
+ async block(u:User,login:string,blocked:boolean){this.requireOwner(u);const r=await this.one<Row>(this.db,'SELECT * FROM users WHERE login=$1',[login]);if(!r||r.owner)fail('Нельзя изменить этот профиль');await this.db.transaction(async tx=>{await tx.query('UPDATE users SET blocked=$1 WHERE id=$2',[blocked,r!.id]);if(blocked)await tx.query('DELETE FROM sessions WHERE uid=$1',[r!.id]);await this.log(tx,u.id,'user_block',0,{login,blocked})});return {blocked}}
+ async admin(u:User){this.requireOwner(u);const users=await this.db.query<Row>('SELECT * FROM users ORDER BY login');const events=await this.db.query<any>('SELECT id,uid,kind,delta,details,created FROM events ORDER BY created DESC LIMIT 200');const counts=await this.db.query<{kind:string;count:string|number}>('SELECT kind,count(*) AS count FROM events GROUP BY kind ORDER BY kind');const inventory=await this.one<{count:string|number}>(this.db,'SELECT count(*) AS count FROM inventory');return {users:users.rows.map(r=>this.user(r)),events:events.rows.map(e=>({...e,delta:Number(e.delta)})),testPrices:this.testPrices,summary:{inventory:Number(inventory?.count||0),operations:counts.rows.map(x=>({kind:x.kind,count:Number(x.count)}))}}}
 }

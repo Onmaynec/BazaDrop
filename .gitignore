@@ -6,3 +6,7 @@ dist/
 playwright-report/
 test-results/
 *.log
+backups/
+*.database.lock
+*.catalog.lock
+.local-*/

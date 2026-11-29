@@ -1,6 +1,6 @@
 {
   "name": "bazadrop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -12,9 +12,13 @@
     "start": "node --import tsx server/main.ts",
     "admin": "node --import tsx server/admin-cli.ts",
     "catalog:import": "node scripts/import-catalog.mjs",
-    "test": "node --import tsx --test tests/*.test.ts",
+    "test": "node --import tsx --test tests/service.test.ts tests/storage.test.ts tests/http.test.ts",
     "test:e2e": "playwright test",
-    "catalog:images": "node scripts/cache-images.mjs"
+    "catalog:images": "node scripts/cache-images.mjs",
+    "doctor": "node scripts/doctor.mjs",
+    "backup": "node scripts/backup.mjs",
+    "catalog:verify": "node scripts/catalog-history.mjs verify",
+    "catalog:history": "node scripts/catalog-history.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.6.1",
