@@ -4,6 +4,7 @@ import {allowedMedia} from '../lib/media.mjs';
 import {join} from 'node:path';
 import {dataDir,readLock,pidAlive,clearDeadLock} from '../lib/storage.mjs';
 import {validateCatalog} from '../lib/catalog-validation.mjs';
+import {steamCoverage,readSync} from '../lib/steam-sync.mjs';
 const root=dataDir();
 console.log('BAZA DROP — диагностика');
 console.log('Node.js:',process.version,'; каталог данных:',root);
@@ -16,6 +17,7 @@ for(const kind of ['database','catalog','images']){
 try{
  const c=JSON.parse(await readFile(join(root,'catalog.json'),'utf8'));console.log('Каталог:',validateCatalog(c),'снимок',c.importedAt,'источник цен',c.priceSource,c.priceStatus||'старый формат');
  if(c.priceCoverage)console.log('Покрытие цен:',c.priceCoverage);
+ console.log('Свежесть Steam:',steamCoverage(c).catalog);
  if(c.nameSources)console.log('Происхождение названий:',c.nameSources);
  if(c.sourceStatus)console.log('Статусы источников:',c.sourceStatus);
  const urls=new Set([...c.items,...c.cases].map(i=>i.image).filter(url=>typeof url==='string'&&allowedMedia(url)));
@@ -30,3 +32,5 @@ for(const name of ['catalog-source-report.json','image-cache-report.json']){
  try{const report=JSON.parse(await readFile(join(root,name),'utf8'));console.log('Последний отчёт '+name+':',JSON.stringify(report))}
  catch(e){if(e.code!=='ENOENT')console.warn('Не удалось прочитать '+name+': '+e.message)}
 }
+
+try{console.log('Состояние импорта Steam:',JSON.stringify(await readSync(root)))}catch(e){console.warn(e.message);process.exitCode=1}

@@ -12,6 +12,7 @@ import {Service,fail,int} from './service';
 import {dir,localMedia,publicItem,publicCase,mediaStatus} from './catalog';
 import {imageType} from '../lib/media.mjs';
 import {pagination} from './catalog-query';
+import {SteamJobs} from './steam-jobs';
 const service=new Service();
 const PORT=Number(process.env.BAZA_PORT||8766);
 if(!Number.isInteger(PORT)||PORT<1024||PORT>65535)throw Error('Некорректный порт');
@@ -20,12 +21,13 @@ const allowed=new Set(['127.0.0.1:'+PORT,'localhost:'+PORT]);
 const origins=new Set([...allowed].map(h=>'http://'+h));
 const bearer=(r:Request)=>r.headers.authorization?.startsWith('Bearer ')?r.headers.authorization.slice(7):undefined;
 let io:Server;
+const steamJobs=new SteamJobs(dir(),()=>service.catalog,async()=>{await service.reload();io?.emit('refresh')},()=>service.testPrices);
 const rates=new Map<string,{count:number;expires:number}>();
 function limit(key:string,max:number){const now=Date.now(),e=rates.get(key);if(!e||e.expires<now){rates.set(key,{count:1,expires:now+60000});return}if(++e.count>max)fail('Слишком много запросов. Подождите минуту.',429)}
 function localAdmin(r:Request){const v=r.headers['x-local-admin'];if(typeof v!=='string'||! /^[a-f0-9]{64}$/.test(v)||!timingSafeEqual(Buffer.from(v),Buffer.from(token)))fail('Требуется локальная консоль',403)}
 @Controller('api')
 class Api {
- @Get('health') health(){return {status:'ok',local:true,version:'0.9.0',catalog:service.catalog.items.length}}
+ @Get('health') health(){return {status:'ok',local:true,version:'0.9.1',catalog:service.catalog.items.length}}
  @Get('catalog') catalog(@Query() q:any){
   const result=service.index.query(q,i=>service.value(i));
   return {...result,items:result.items.map(i=>publicItem(service.snapshot(i))),meta:{importedAt:service.catalog.importedAt,priceSource:service.catalog.priceSource,priceCount:service.catalog.priceCount,priceStatus:service.catalog.priceStatus||'legacy',priceAsOf:service.catalog.priceAsOf||null,priceUpdatedAt:service.catalog.priceUpdatedAt,priceCoverage:service.catalog.priceCoverage,untranslated:service.catalog.untranslated,nameSources:service.catalog.nameSources||null,testPrices:service.testPrices}}
@@ -71,6 +73,9 @@ class Api {
  @Get('admin/audit') async audit(@Req() r:Request,@Query() q:any){return service.audit(await service.auth(bearer(r)),q)}
  @Get('admin/audit/:id') async auditDetail(@Req() r:Request,@Param('id') id:string){return service.auditDetail(await service.auth(bearer(r)),id)}
  @Get('admin/diagnostics') async diagnostics(@Req() r:Request){return service.diagnostics(await service.auth(bearer(r)))}
+ @Get('admin/steam') async steam(@Req() r:Request){service.requireOwner(await service.auth(bearer(r)));return steamJobs.status()}
+ @Post('admin/steam/start') async startSteam(@Req() r:Request,@Body() body:unknown){service.requireOwner(await service.auth(bearer(r)));return steamJobs.start(body)}
+ @Post('admin/steam/stop') async stopSteam(@Req() r:Request){service.requireOwner(await service.auth(bearer(r)));return steamJobs.stop()}
  @Post('admin/cases') async save(@Req() r:Request,@Body() d:any){const c=await service.saveCase(await service.auth(bearer(r)),d);io.emit('refresh');return c}
  @Post('admin/balance') async balance(@Req() r:Request,@Body() d:any){const u=await service.auth(bearer(r));service.requireOwner(u);const result=await service.credit(d.login,d.amount,u.id);io.emit('refresh');return result}
  @Post('admin/block') async block(@Req() r:Request,@Body() d:any){if(typeof d.blocked!=='boolean')fail('Некорректный флаг');return service.block(await service.auth(bearer(r)),d.login,d.blocked)}
@@ -111,16 +116,9 @@ await app.listen(PORT,'127.0.0.1');await mkdir(dir(),{recursive:true});await wri
 console.log('BAZA DROP · http://127.0.0.1:'+PORT+' · только локальный режим');
 if(process.env.BAZA_OPEN_BROWSER==='1'&&process.platform==='win32')spawn('cmd.exe',['/c','start','','http://127.0.0.1:'+PORT],{detached:true,stdio:'ignore'}).unref();
 let stopping=false;
-// START.bat opts in to a single bounded Steam refresh; never block local UI startup.
-if(process.env.BAZA_STEAM_AUTO==='1'&&!service.testPrices){
- const steam=spawn(process.execPath,['scripts/import-steam-prices.mjs','--scope=cases','--limit=42'],{stdio:'inherit',windowsHide:true});
- steam.once('error',e=>console.warn('Steam: фоновый импорт не запущен:',e.message));
- steam.once('exit',code=>{
-  if(code!==0||stopping)return;
-  void service.reload().then(()=>{if(!stopping)io.emit('refresh')}).catch(e=>console.warn('Steam: перечитывание каталога:',e.message));
- });
-}
-const stop=async()=>{if(stopping)return;stopping=true;try{
+// START.bat initiates one bounded package using the same coordinator as the owner panel.
+if(process.env.BAZA_STEAM_AUTO==='1'&&!service.testPrices)void steamJobs.start({scope:'cases',limit:42}).catch(e=>console.warn('Steam: фоновый импорт:',e.message));
+const stop=async()=>{if(stopping)return;stopping=true;steamJobs.close();try{
  await new Promise<void>(resolve=>io.close(()=>resolve()));await app?.close().catch(()=>{});await service.db.close();await unlink(join(dir(),'console.token')).catch(()=>{});
  }finally{await release();process.exit(0)}};
 process.once('SIGINT',stop);process.once('SIGTERM',stop);

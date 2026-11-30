@@ -6,7 +6,8 @@ import {validateCatalog} from '../lib/catalog-validation.mjs';
 const args=process.argv.slice(2),cmd=args[0],root=dataDir();
 const exists=async p=>{try{await lstat(p);return true}catch(e){if(e.code==='ENOENT')return false;throw e}};
 const safe=(p)=>typeof p==='string'&&p.length>0&&!p.includes('\\')&&!p.includes(':')&&!p.split('/').some(s=>s===''||s==='.'||s==='..');
-const bounded=(p)=>p==='catalog.json'||p.startsWith('db/')||p.startsWith('catalog-history/');
+const steamFiles=['steam-rub.json','steam-sync.json','steam-attempts.json'];
+const bounded=(p)=>p==='catalog.json'||steamFiles.includes(p)||p.startsWith('db/')||p.startsWith('catalog-history/');
 async function verify(folder){
  const m=JSON.parse(await readFile(join(folder,'manifest.json'),'utf8'));
  if(m.format!==2||!Array.isArray(m.files)||!m.files.length||!Array.isArray(m.directories))throw Error('Некорректный манифест');
@@ -35,6 +36,14 @@ async function create(){
   await mkdir(stage,{recursive:true});
   const catalog=join(root,'catalog.json');validateCatalog(JSON.parse(await readFile(catalog,'utf8')));
   await copyFile(catalog,join(stage,'catalog.json'));
+  // Preserve Steam checkpoints and cooldowns together with the catalog under the same lock.
+  for(const name of steamFiles){
+   const from=join(root,name);
+   if(await exists(from)){
+    if(!(await lstat(from)).isFile())throw Error('Некорректный файл '+name);
+    await copyFile(from,join(stage,name))
+   }
+  }
   for(const name of ['db','catalog-history']){
    const from=join(root,name);
    if(await exists(from)){

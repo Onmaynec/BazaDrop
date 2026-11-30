@@ -22,3 +22,11 @@ export interface AdminDiagnostics {
  media:import('../lib/image-cache.mjs').MediaStatus;
  lastSourceReport?:{checkedAt:string;sources:Record<string,SourceDetail>}|null;lastImageReport?:ImageReport|null;
 }
+
+export type SteamScope='cases'|'case-contents'|'all';
+export interface SteamBatchOptions {scope:SteamScope;limit:number;caseName?:string}
+export interface SteamBatch {id:string;state:'running'|'complete'|'partial'|'paused'|'failed'|'no-change';mode:'network'|'cached'|'file';scope:SteamScope;caseName:string|null;limit:number;startedAt:string;finishedAt:string|null;total:number;attempted:number;updated:number;missing:number;errors:number;current:string|null;message:string|null}
+export interface SteamSync {version:1;cooldownUntil:string|null;cooldownReason:string|null;batch:SteamBatch|null}
+export interface QuoteCoverage {total:number;fresh:number;stale:number;missing:number;other:number}
+export interface SteamCoverage {catalog:QuoteCoverage;cases:({id:string;name:string;container:'fresh'|'stale'|'missing'|'other'}&QuoteCoverage)[]}
+export interface SteamStatus extends SteamCoverage {sync:SteamSync;active:boolean;managed:boolean;stopping:boolean;reportError:string|null;testPrices:boolean;checkedAt:string}

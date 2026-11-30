@@ -1,0 +1,15 @@
+import type {Catalog,Item,SteamCoverage,SteamSync,SteamBatchOptions} from '../server/types';
+import type {Quote} from './steam-prices.mjs';
+export const STEAM_SYNC:string;
+export function emptySync():SteamSync;
+export function validateSync(raw:unknown):SteamSync;
+export function readSync(root:string):Promise<SteamSync>;
+export function saveSync(root:string,s:SteamSync):Promise<void>;
+export function setCooldown(sync:SteamSync,reason:string,now?:number):SteamSync;
+export function cooling(sync:SteamSync,now?:number):boolean;
+export function classifySteamResponse(raw:unknown):{kind:'quote';price:number}|{kind:'missing'}|{kind:'error';reason:string};
+export function seedSteamQuotes(catalog:Catalog,cache:Map<string,Quote>,now?:number):Map<string,Quote>;
+export function steamPlan(markets:string[],quotes:Map<string,Quote>,attempts:Record<string,string>,now?:number):string[];
+export function readPriceState(item:Item|undefined,now?:number):'fresh'|'stale'|'missing'|'other';
+export function steamCoverage(c:Catalog,now?:number):SteamCoverage;
+export function parseBatchOptions(raw:unknown):SteamBatchOptions;
