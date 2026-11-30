@@ -6,7 +6,7 @@ import {resultFrames,rub,type ResultData} from './mode-model';
 
 // Кадры показывают только полученный ответ сервера. Таймер не выполняет запросов.
 export const FRAME_DURATION=700;
-export function ResultPresentation({data,animate}:{data:ResultData;animate:boolean}){
+export function ResultPresentation({data,animate,sound=false}:{data:ResultData;animate:boolean;sound?:boolean}){
  const reduced=useSystemReducedMotion();
  const frames=useMemo(()=>resultFrames(data),[data]);
  const [step,setStep]=useState(0),[paused,setPaused]=useState(false),[landed,setLanded]=useState(false);
@@ -27,7 +27,7 @@ export function ResultPresentation({data,animate}:{data:ResultData;animate:boole
  if(!view)return <div ref={report} tabIndex={-1} className="result-final"><OperationResult data={data}/></div>;
  if(data.kind==='open')return <section className="presentation-console case-presentation" aria-label="Просмотр сохранённого результата">
   <div className="presentation-top"><div><span className="eyebrow">BAZA DROP / ОТКРЫТИЕ</span><b>Результат уже сохранён</b><small>Прокрутка показывает серверный результат, не меняя его.</small></div><button className="ghost" onClick={()=>setStep(frames.length)}>Показать итог</button></div>
-  <div className="reel-stack">{frames.map((f,i)=><CaseReel key={i} pool={data.reelItems||[]} winner={f.entries[0].item} index={i} paused={paused} onDone={i===frames.length-1?()=>setLanded(true):undefined}/>)}</div>
+  <div className="reel-stack">{frames.map((f,i)=><CaseReel key={i} pool={data.reelItems||[]} winner={f.entries[0].item} index={i} paused={paused} sound={sound&&i===0} onDone={i===frames.length-1?()=>setLanded(true):undefined}/>)}</div>
   <div className="presentation-controls"><button className="ghost" aria-pressed={paused} onClick={()=>setPaused(v=>!v)}>{paused?'Продолжить':'Пауза'}</button><span role="status" className="muted">{paused?'Прокрутка на паузе':landed?'Прокрутка завершена':'Прокрутка · '+frames.length+' кейс(ов)'}</span></div>
  </section>;
 

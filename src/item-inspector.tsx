@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react';
-import {priceAge} from './price-age';
+import {priceAge,priceProviderLabel} from './price-age';
 import type {Item} from '../server/types';
 
 export type VariantResult={total:number;items:Item[];missing?:number};
@@ -25,7 +25,7 @@ export function ItemInspector({initial,path,load,rub,caseGroup,testPrices,priceA
    </div>
    <div className="inspect-copy"><span className="eyebrow">{item.category} / {item.rarity}</span><h2>{item.name}</h2><p>{item.english}</p>{item.nameSource&&<small className="muted">{({snapshot:"Название из русского справочника",tokens:"Название из игровых токенов",partial:"Частичная локализация",original:"Оригинальное название — перевода в источниках нет"})[item.nameSource]}</small>}
    <strong className="inspect-price">{rub(item.price)}</strong>
-   <span className="muted">{priceOrigin==='test'?'Синтетическая тестовая оценка':priceOrigin==='market'?(item.priceProvider==='steam'?'Steam Market · минимальное предложение в RUB':'Справочная оценка'):'Нет оценки из источника'}</span>
+   <span className="muted">{priceOrigin==='test'?'Синтетическая тестовая оценка':priceOrigin==='market'?(item.priceProvider?priceProviderLabel(item.priceProvider)+' · оценка по рыночному названию в RUB':'Справочная оценка'):'Нет оценки из источника'}</span>
    {priceOrigin==='market'&&itemPriceDate&&<small className="muted">Дата оценки: {priceAge(itemPriceDate)}</small>}
    <div className="inspect-tags"><span>{item.stattrak?'StatTrak™':item.souvenir?'Сувенирный':'Обычный вариант'}</span>{item.wear&&<span>{item.wear}</span>}</div></div>
   </div>

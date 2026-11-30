@@ -6,7 +6,7 @@ import {validateCatalog} from '../lib/catalog-validation.mjs';
 const args=process.argv.slice(2),cmd=args[0],root=dataDir();
 const exists=async p=>{try{await lstat(p);return true}catch(e){if(e.code==='ENOENT')return false;throw e}};
 const safe=(p)=>typeof p==='string'&&p.length>0&&!p.includes('\\')&&!p.includes(':')&&!p.split('/').some(s=>s===''||s==='.'||s==='..');
-const steamFiles=['steam-rub.json','steam-sync.json','steam-attempts.json'];
+const steamFiles=['steam-rub.json','steam-sync.json','steam-attempts.json','market-csgo-rub.json','market-csgo-orders-rub.json','bulk-price-report.json'];
 const bounded=(p)=>p==='catalog.json'||steamFiles.includes(p)||p.startsWith('db/')||p.startsWith('catalog-history/');
 async function verify(folder){
  const m=JSON.parse(await readFile(join(folder,'manifest.json'),'utf8'));

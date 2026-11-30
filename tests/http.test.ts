@@ -29,7 +29,7 @@ test('HTTP: запуск, неизвестные цены, повтор опер
    await new Promise(r=>setTimeout(r,150))
   }
   assert.ok(healthy,'HTTP-сервер не готов за 45 секунд:\n'+startupLog);
-  assert.equal((await (await call('health')).json()).version,'0.9.1');
+  assert.equal((await (await call('health')).json()).version,'0.10.0');
   const result=await (await call('catalog?min=0')).json();assert.equal(result.total,6);assert.ok(result.items.some((x:any)=>x.price===null));
   const filtered=await (await call('catalog?quality=stattrak&q=Test&wear='+encodeURIComponent('Прямо с завода'))).json();
   assert.equal(filtered.total,1);assert.equal(filtered.items[0].id,'a-st');assert.ok(filtered.wears.includes('Прямо с завода'));
@@ -47,12 +47,13 @@ test('HTTP: запуск, неизвестные цены, повтор опер
   assert.equal((await call('console/owner',{login:'owner-test',password:'owner-password-123'},{'X-Local-Admin':token})).status,201);
   const owner=await (await call('login',{login:'owner-test',password:'owner-password-123'})).json(),ownerAuth={Authorization:'Bearer '+owner.token};
   assert.equal((await call('admin/steam')).status,401);
+  assert.equal((await call('admin/prices/bulk',{},auth)).status,403);
   assert.equal((await call('admin/steam',undefined,auth)).status,403);
   assert.equal((await call('admin/steam/start',{scope:'cases',limit:1},auth)).status,403);
   assert.equal((await call('admin/steam/start',{scope:'all',limit:201},ownerAuth)).status,400);
   assert.equal((await call('admin/steam/start',{scope:'case-contents',caseName:'bad',limit:1},ownerAuth)).status,400);
   const steam=await (await call('admin/steam',undefined,ownerAuth)).json();
-  assert.equal(steam.catalog.fresh,1);assert.equal(steam.catalog.missing,1);assert.equal(steam.catalog.other,4);
+  assert.equal(steam.bulk.total,6);assert.equal(steam.bulk.steam,1);assert.equal(steam.catalog.fresh,1);assert.equal(steam.catalog.missing,1);assert.equal(steam.catalog.other,4);
   assert.equal(steam.cases[0].total,3);assert.equal(steam.cases[0].fresh,1);
   // No case-container market identifiers in this fixture, so the managed package never makes a network request.
   assert.equal((await call('admin/steam/start',{scope:'cases',limit:1},ownerAuth)).status,201);
@@ -90,7 +91,7 @@ test('HTTP: запуск, неизвестные цены, повтор опер
   assert.equal((await call('admin/diagnostics')).status,401);
   assert.equal((await call('admin/diagnostics',undefined,auth)).status,403);
   const diagnostics=await (await call('admin/diagnostics',undefined,ownerAuth)).json();
-  assert.equal(diagnostics.version,'0.9.1');assert.equal(diagnostics.catalog.items,6);assert.equal(diagnostics.database.inventory,1);
+  assert.equal(diagnostics.version,'0.10.0');assert.equal(diagnostics.catalog.items,6);assert.equal(diagnostics.database.inventory,1);
   assert.equal((await call('admin/audit',undefined,auth)).status,403);
   const audit=await (await call('admin/audit?kind=open',undefined,ownerAuth)).json();assert.equal(audit.total,1);assert.equal(audit.events[0].login,'http-test');
   const auditPath='admin/audit/'+a.result.receipt.id;

@@ -3,6 +3,7 @@ import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {dataDir,readLock,pidAlive} from '../lib/storage.mjs';
 import {validateCatalog} from '../lib/catalog-validation.mjs';
+import {bulkCoverage,readBulkReport} from '../lib/bulk-prices.mjs';
 import {steamCoverage,readSync} from '../lib/steam-sync.mjs';
 import {catalogImages,inspectCached} from '../lib/image-cache.mjs';
 
@@ -17,9 +18,10 @@ try{
  const sha256=createHash('sha256').update(bytes).digest('hex');
  add('catalog','pass','Снимок каталога прошёл проверку',{...stats,sha256});
  add('cases',stats.incomplete?'warn':'pass',stats.incomplete?'Часть кейсов недоступна: неполный состав.':'Составы всех кейсов прошли проверку.');
- const coverage=steamCoverage(catalog).catalog;
- add('prices',coverage.fresh===coverage.total?'pass':'warn',coverage.fresh===coverage.total?'Все записи имеют котировку Steam, полученную менее суток назад.':'Покрытие свежих котировок неполное: отсутствие или старые данные не подменяются.',{priced:stats.prices,total:stats.items,status:catalog.priceStatus||'legacy',...coverage});
+ const steam=steamCoverage(catalog).catalog,bulk=bulkCoverage(catalog),coverage={total:steam.total,fresh:steam.fresh+bulk.fresh+bulk.ordersFresh,stale:steam.stale+bulk.stale+bulk.ordersStale,missing:steam.missing,other:bulk.other};
+ add('prices',coverage.fresh===coverage.total?'pass':'warn',coverage.fresh===coverage.total?'Все записи имеют рыночную котировку, полученную менее суток назад.':'Покрытие свежих котировок неполное: отсутствие или старые данные не подменяются.',{priced:stats.prices,total:stats.items,status:catalog.priceStatus||'legacy',...coverage});
  try{const sync=await readSync(root);add('steam-sync','pass','Отчёт импорта Steam доступен.',{batch:sync.batch,cooldownUntil:sync.cooldownUntil,cooldownReason:sync.cooldownReason})}catch(e){add('steam-sync','warn',e.message)}
+ try{const bulkReport=await readBulkReport(root);add('bulk-prices',bulkReport?.state==='failed'?'warn':'pass','Покрытие массовых цен Market.CSGO.',{...bulk,report:bulkReport})}catch(e){add('bulk-prices','warn',e.message)}
  const urls=catalogImages(catalog,scope),counts={valid:0,missing:0,corrupt:0,unreadable:0};
  for(const url of urls){const info=await inspectCached(root,url);counts[info.status]++}
  add('images',!urls.length||counts.valid!==urls.length?'warn':'pass','Проверка структуры локальных файлов, без сети и декодирования пикселей.',{scope,total:urls.length,...counts});

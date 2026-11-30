@@ -1,7 +1,7 @@
 import React,{useState} from 'react';
 import type {Case,Holding,Item} from '../server/types';
-import {priceAge} from './price-age';
-import {CasePreview} from './case-reel';
+import {priceAge,priceProviderLabel} from './price-age';
+
 import {Picture} from './item-inspector';
 import {battleFormats,battleQuote,caseQuote,contractQuote,moveRound,playerLabel,rub,upgradeQuote} from './mode-model';
 
@@ -9,6 +9,7 @@ const rarityColor=(color:string)=>/^#[0-9a-f]{6}$/i.test(color)?color:'#9298a2';
 export function ModeStatus({reason,pending=false}:{reason:string;pending?:boolean}){
  return <p className={'mode-status '+(reason||pending?'mode-status-wait':'mode-status-ready')} aria-live="polite"><span aria-hidden="true"/>{pending?'Запрос обрабатывается сервером…':reason||'Параметры готовы. Результат определяет сервер.'}</p>
 }
+export function SoundControl({enabled,onChange}:{enabled:boolean;onChange:(v:boolean)=>void}){return <label className="checkbox motion-option"><input type="checkbox" checked={enabled} onChange={e=>onChange(e.target.checked)}/> Звук открытия</label>}
 export function MotionControl({fast,onChange}:{fast:boolean;onChange:(value:boolean)=>void}){
  return <label className="checkbox motion-option"><input type="checkbox" checked={fast} onChange={e=>onChange(e.target.checked)}/> Без анимации</label>
 }
@@ -25,18 +26,18 @@ export function ChanceDial({chance}:{chance:number}){
   <div><strong>{p.toFixed(2)}%</strong><small>Вероятность</small></div>
  </div>
 }
-export function CaseSetup({c,items,count,onCount,balance,pending,blockedReason,fast,onFast,onSubmit}:{c:Case;items:Item[];count:number;onCount:(n:number)=>void;balance?:number;pending:boolean;blockedReason?:string;fast:boolean;onFast:(v:boolean)=>void;onSubmit:()=>void}){
+export function CaseSetup({c,items,count,onCount,balance,pending,blockedReason,fast,onFast,onSubmit,sound,onSound}:{c:Case;items:Item[];count:number;onCount:(n:number)=>void;balance?:number;pending:boolean;blockedReason?:string;fast:boolean;onFast:(v:boolean)=>void;onSubmit:()=>void;sound:boolean;onSound:(v:boolean)=>void}){
  const q=caseQuote(c,count,balance);
  return <section className="case-setup">
-  <div className="case-setup-art"><span className="eyebrow">BD / CASE LAB</span><div className="case-crosshair" aria-hidden="true"/><Picture src={c.image} alt={c.name}/><span className="case-setup-code">{c.official?'CS2 / ОФИЦИАЛЬНЫЙ':'BAZA / АВТОРСКИЙ'}</span></div>
-  <div className="case-setup-body"><span className="eyebrow">{c.official?'ОФИЦИАЛЬНЫЙ КЕЙС CS2':'АВТОРСКИЙ КЕЙС'}</span><h2>{c.name}</h2><p>{c.probability}</p>
+  <div className="case-setup-art"><div className="case-crosshair" aria-hidden="true"/><Picture src={c.image} alt={c.name}/></div>
+  <div className="case-setup-body"><span className="eyebrow">{c.official?'ОФИЦИАЛЬНЫЙ КЕЙС CS2':'АВТОРСКИЙ КЕЙС'} · {items.length} групп</span>
    <div className="mode-metrics"><Metric label="Один кейс">{rub(c.price)}</Metric><Metric label="Всего">{rub(q.total)}</Metric></div>
-   {c.priceProvider==='steam'&&<p className="muted mode-hint">Steam Market · минимальное предложение · {priceAge(c.priceAsOf)}</p>}{c.totalVariants!==undefined&&<p className="muted mode-hint">С оценками: {c.pricedVariants} / {c.totalVariants} вариантов. {c.pricedVariants!==c.totalVariants?'Неизвестные оценки останутся пустыми. Батл требует полного покрытия.':'Все варианты имеют оценку.'}</p>}
+   {c.priceProvider&&<p className="muted mode-hint">{priceProviderLabel(c.priceProvider)}{c.priceProvider==='market-csgo-order'?' (резервная оценка)':' · минимальное предложение'} · {priceAge(c.priceAsOf)}</p>}{c.totalVariants!==undefined&&<p className="muted mode-hint">С оценками: {c.pricedVariants} / {c.totalVariants} вариантов. {c.pricedVariants!==c.totalVariants?'Неизвестные оценки останутся пустыми. Батл требует полного покрытия.':'Все варианты имеют оценку.'}</p>}
    <div className="quantity-line"><span>Количество</span><div role="group" aria-label="Количество кейсов">{[1,2,3,4,5].map(n=><button className={'chip '+(count===n?'active':'')} key={n} aria-pressed={count===n} disabled={pending} onClick={()=>onCount(n)}>{n}</button>)}</div></div>
-   <MotionControl fast={fast} onChange={onFast}/><ModeStatus reason={blockedReason||q.reason} pending={pending}/>
+   <div className="case-preferences"><MotionControl fast={fast} onChange={onFast}/><SoundControl enabled={sound} onChange={onSound}/></div><ModeStatus reason={blockedReason||q.reason} pending={pending}/>
    <button className="primary full" disabled={pending||!!blockedReason||!q.ready} onClick={onSubmit}>Открыть · {rub(q.total)}</button>
   </div>
-  <CasePreview items={items}/>
+  <details className="case-rules"><summary>О модели выпадения</summary><p>{c.probability}</p></details>
  </section>
 }
 export function UpgradeSetup({selection,target,pending,blockedReason,fast,onFast,onSubmit}:{selection:Holding[];target:Item|null;pending:boolean;blockedReason?:string;fast:boolean;onFast:(v:boolean)=>void;onSubmit:()=>void}){
@@ -51,15 +52,15 @@ export function UpgradeSetup({selection,target,pending,blockedReason,fast,onFast
   <div className="mode-action-bar"><MotionControl fast={fast} onChange={onFast}/><button className="primary" disabled={!q.ready||pending||!!blockedReason} onClick={onSubmit}>Запустить симуляцию</button><ModeStatus reason={blockedReason||q.reason} pending={pending}/></div>
  </section>
 }
-export function ContractSetup({selection,pending,blockedReason,fast,onFast,onSubmit}:{selection:Holding[];pending:boolean;blockedReason?:string;fast:boolean;onFast:(v:boolean)=>void;onSubmit:()=>void}){
+export function ContractSetup({selection,pending,blockedReason,fast,onFast,onSubmit,picker}:{selection:Holding[];pending:boolean;blockedReason?:string;fast:boolean;onFast:(v:boolean)=>void;onSubmit:()=>void;picker:React.ReactNode}){
  const q=contractQuote(selection);
  return <section className="panel mode-control-panel contract-stage"><div className="mode-panel-title"><div><span className="eyebrow">BD / СБОРКА</span><h2>Сборка контракта</h2></div><small>{selection.length} / 10</small></div>
-  <div className="contract-board"><div className="mode-slot-grid contract-mode-slots">{Array.from({length:10},(_,i)=><Slot key={i} index={i} item={selection[i]?.item} required={i<3}/>)}</div>
-  <div className="contract-output"><span className="eyebrow">РЕЗУЛЬТАТ</span><span className="contract-symbol">?</span><strong>{rub(q.min)} — {rub(q.max)}</strong><small>Диапазон модели</small></div></div>
-  <p className="muted mode-hint">Три обязательных слота и до семи дополнительных.</p>
-  <div className="mode-metrics"><Metric label="Суммарная оценка">{rub(q.total)}</Metric><Metric label="Диапазон результата">{rub(q.min)} — {rub(q.max)}</Metric></div>
+  <div className="contract-mode-slots mode-slot-grid">{Array.from({length:10},(_,i)=><Slot key={i} index={i} item={selection[i]?.item} required={i<3}/>)}</div>
+  <div className="contract-summary"><span>Выбрано: <b>{selection.length} / 10</b></span><b>{selection.length<3?'Добавьте ещё '+(3-selection.length)+' предмет(а)':'Состав готов'}</b><span>Сумма: <b>{rub(q.total)}</b></span></div>
+  <div className="contract-workspace"><section className="contract-picker"><div className="mode-panel-title"><h2>Мои предметы</h2><small>{selection.length} / 10</small></div>{picker}</section>
+  <section className="contract-result-panel"><div className="contract-output"><span className="eyebrow">ДИАПАЗОН РЕЗУЛЬТАТА</span><span className="contract-symbol">?</span><strong>{rub(q.min)} — {rub(q.max)}</strong><small>Локальная справочная модель</small></div>
   <div className="mode-action-bar"><MotionControl fast={fast} onChange={onFast}/><button className="primary" disabled={!q.ready||pending||!!blockedReason} onClick={onSubmit}>Создать контракт</button><ModeStatus reason={blockedReason||q.reason} pending={pending}/></div>
-  <p className="muted mode-hint">Выбор результата выполняется сервером. Это локальная модель, не обменный контракт Steam.</p>
+  <p className="muted mode-hint">Не является обменным контрактом Steam.</p></section></div>
  </section>
 }
 export function BattleSetup({cases,sequence,onSequence,format,onFormat,balance,pending,blockedReason,fast,onFast,onSubmit}:{cases:Case[];sequence:string[];onSequence:(v:string[])=>void;format:string;onFormat:(v:string)=>void;balance?:number;pending:boolean;blockedReason?:string;fast:boolean;onFast:(v:boolean)=>void;onSubmit:()=>void}){

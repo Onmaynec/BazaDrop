@@ -5,6 +5,7 @@ import {validateCatalog} from '../lib/catalog-validation.mjs';
 import {allowedMedia} from '../lib/media.mjs';
 import {parsePrices,validPrices,mergePrices} from '../lib/prices.mjs';
 import {loadSource,saveSourceReport} from '../lib/source-fetch.mjs';
+import {BULK_CACHE,ORDERS_CACHE} from '../lib/bulk-prices.mjs';
 import {STEAM_CACHE,readSteamQuotes,mergeSteamPrices} from '../lib/steam-prices.mjs';
 const dir=resolve(process.env.BAZA_DATA_DIR||'.local');
 await mkdir(dir,{recursive:true});
@@ -81,10 +82,11 @@ let steamQuotes=new Map();
 try{steamQuotes=readSteamQuotes(JSON.parse(await readFile(join(dir,STEAM_CACHE),'utf8')))}catch(e){if(e.code!=='ENOENT')console.warn('Кэш Steam недоступен:',e.message)}
 let snapshot;
 if(file){
- if(previous?.priceSource?.startsWith('Steam Community Market')||steamQuotes.size)throw Error('Импорт Skinport не может перезаписать котировки Steam.');
+ if((previous?.priceSource?.startsWith('Steam Community Market')||previous?.priceSource?.startsWith('Market.CSGO'))||steamQuotes.size)throw Error('Импорт Skinport не может перезаписать котировки Steam.');
  snapshot=mergePrices(structural,previous,parsePrices(rawPrices),priceStatus,priceAsOf,{requireMatch:true});
 }else{
  snapshot=mergeSteamPrices(structural,previous,steamQuotes,'cached');
+ for(const key of [BULK_CACHE,ORDERS_CACHE]){if(previous?.sourceStatus?.[key])snapshot.sourceStatus[key]=previous.sourceStatus[key];if(previous?.sourceDetails?.[key])snapshot.sourceDetails[key]=previous.sourceDetails[key]}
  if(steamQuotes.size){snapshot.sourceStatus[STEAM_CACHE]='cached';snapshot.sourceDetails[STEAM_CACHE]={status:'cached',checkedAt:new Date().toISOString(),cachedAt:snapshot.priceAsOf}}
 }
 const target=join(dir,'catalog.json');

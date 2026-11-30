@@ -2,14 +2,14 @@
 chcp 65001 >nul
 cd /d "%~dp0"
 if "%~1"=="" (
- call npm run catalog:prices -- --scope=cases
+ call npm run catalog:prices:bulk
 ) else (
  call npm run catalog:prices -- %*
 )
 if errorlevel 1 goto fail
 echo.
 echo Импорт завершён. Если сервер запущен, выполните ADMIN.bat reload.
-echo Для режима Steam: ADMIN.bat test-prices off
+echo Для режима рыночных оценок: ADMIN.bat test-prices off
 exit /b 0
 :fail
 echo Импорт остановлен. Сохранённые данные не удалены.

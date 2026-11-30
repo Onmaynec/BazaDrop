@@ -8,4 +8,4 @@ export function validDate(value:unknown,now?:number):boolean;
 export function readSteamQuotes(raw:unknown):Map<string,Quote>;
 export function steamSnapshot(quotes:Map<string,Quote>):{source:string;currency:string;metric:string;quotes:{market:string;price:number;asOf:string}[]};
 export function steamMarkets(c:Catalog,scope?:string,caseName?:string):string[];
-export function mergeSteamPrices(c:Catalog,previous:Catalog|null,quotes:Map<string,Quote>,status?:string,options?:{requireMatch?:boolean}):Catalog;
+export function mergeSteamPrices(c:Catalog,previous:Catalog|null,quotes:Map<string,Quote>,status?:string,options?:{requireMatch?:boolean;provider?:'steam'|'market-csgo'|'market-csgo-order';fallbackOnly?:boolean}):Catalog;

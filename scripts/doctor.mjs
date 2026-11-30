@@ -4,6 +4,7 @@ import {allowedMedia} from '../lib/media.mjs';
 import {join} from 'node:path';
 import {dataDir,readLock,pidAlive,clearDeadLock} from '../lib/storage.mjs';
 import {validateCatalog} from '../lib/catalog-validation.mjs';
+import {bulkCoverage,readBulkReport} from '../lib/bulk-prices.mjs';
 import {steamCoverage,readSync} from '../lib/steam-sync.mjs';
 const root=dataDir();
 console.log('BAZA DROP — диагностика');
@@ -17,7 +18,7 @@ for(const kind of ['database','catalog','images']){
 try{
  const c=JSON.parse(await readFile(join(root,'catalog.json'),'utf8'));console.log('Каталог:',validateCatalog(c),'снимок',c.importedAt,'источник цен',c.priceSource,c.priceStatus||'старый формат');
  if(c.priceCoverage)console.log('Покрытие цен:',c.priceCoverage);
- console.log('Свежесть Steam:',steamCoverage(c).catalog);
+ console.log('Свежесть Steam:',steamCoverage(c).catalog);console.log('Market.CSGO:',bulkCoverage(c));console.log('Отчёт массового импорта:',await readBulkReport(root));
  if(c.nameSources)console.log('Происхождение названий:',c.nameSources);
  if(c.sourceStatus)console.log('Статусы источников:',c.sourceStatus);
  const urls=new Set([...c.items,...c.cases].map(i=>i.image).filter(url=>typeof url==='string'&&allowedMedia(url)));

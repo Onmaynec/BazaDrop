@@ -27,7 +27,7 @@ function limit(key:string,max:number){const now=Date.now(),e=rates.get(key);if(!
 function localAdmin(r:Request){const v=r.headers['x-local-admin'];if(typeof v!=='string'||! /^[a-f0-9]{64}$/.test(v)||!timingSafeEqual(Buffer.from(v),Buffer.from(token)))fail('Требуется локальная консоль',403)}
 @Controller('api')
 class Api {
- @Get('health') health(){return {status:'ok',local:true,version:'0.9.1',catalog:service.catalog.items.length}}
+ @Get('health') health(){return {status:'ok',local:true,version:'0.10.0',catalog:service.catalog.items.length}}
  @Get('catalog') catalog(@Query() q:any){
   const result=service.index.query(q,i=>service.value(i));
   return {...result,items:result.items.map(i=>publicItem(service.snapshot(i))),meta:{importedAt:service.catalog.importedAt,priceSource:service.catalog.priceSource,priceCount:service.catalog.priceCount,priceStatus:service.catalog.priceStatus||'legacy',priceAsOf:service.catalog.priceAsOf||null,priceUpdatedAt:service.catalog.priceUpdatedAt,priceCoverage:service.catalog.priceCoverage,untranslated:service.catalog.untranslated,nameSources:service.catalog.nameSources||null,testPrices:service.testPrices}}
@@ -74,6 +74,7 @@ class Api {
  @Get('admin/audit/:id') async auditDetail(@Req() r:Request,@Param('id') id:string){return service.auditDetail(await service.auth(bearer(r)),id)}
  @Get('admin/diagnostics') async diagnostics(@Req() r:Request){return service.diagnostics(await service.auth(bearer(r)))}
  @Get('admin/steam') async steam(@Req() r:Request){service.requireOwner(await service.auth(bearer(r)));return steamJobs.status()}
+ @Post('admin/prices/bulk') async startBulk(@Req() r:Request){service.requireOwner(await service.auth(bearer(r)));return steamJobs.startBulk()}
  @Post('admin/steam/start') async startSteam(@Req() r:Request,@Body() body:unknown){service.requireOwner(await service.auth(bearer(r)));return steamJobs.start(body)}
  @Post('admin/steam/stop') async stopSteam(@Req() r:Request){service.requireOwner(await service.auth(bearer(r)));return steamJobs.stop()}
  @Post('admin/cases') async save(@Req() r:Request,@Body() d:any){const c=await service.saveCase(await service.auth(bearer(r)),d);io.emit('refresh');return c}
@@ -116,9 +117,13 @@ await app.listen(PORT,'127.0.0.1');await mkdir(dir(),{recursive:true});await wri
 console.log('BAZA DROP · http://127.0.0.1:'+PORT+' · только локальный режим');
 if(process.env.BAZA_OPEN_BROWSER==='1'&&process.platform==='win32')spawn('cmd.exe',['/c','start','','http://127.0.0.1:'+PORT],{detached:true,stdio:'ignore'}).unref();
 let stopping=false;
-// START.bat initiates one bounded package using the same coordinator as the owner panel.
-if(process.env.BAZA_STEAM_AUTO==='1'&&!service.testPrices)void steamJobs.start({scope:'cases',limit:42}).catch(e=>console.warn('Steam: фоновый импорт:',e.message));
-const stop=async()=>{if(stopping)return;stopping=true;steamJobs.close();try{
+// Read-only bulk refresh while the local server runs. No network polling in synthetic mode.
+const automatic=process.env.BAZA_BULK_AUTO??process.env.BAZA_STEAM_AUTO;
+const autoRefresh=()=>{if(!service.testPrices&&!stopping)void steamJobs.startBulk().catch(e=>console.warn('Market.CSGO: фоновый импорт:',e.message))};
+const bulkTimer=automatic==='1'?setInterval(autoRefresh,30*60*1000):null;
+if(bulkTimer){bulkTimer.unref();autoRefresh()}
+
+const stop=async()=>{if(stopping)return;stopping=true;if(bulkTimer)clearInterval(bulkTimer);steamJobs.close();try{
  await new Promise<void>(resolve=>io.close(()=>resolve()));await app?.close().catch(()=>{});await service.db.close();await unlink(join(dir(),'console.token')).catch(()=>{});
  }finally{await release();process.exit(0)}};
 process.once('SIGINT',stop);process.once('SIGTERM',stop);

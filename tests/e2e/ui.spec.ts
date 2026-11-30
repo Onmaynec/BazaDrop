@@ -158,6 +158,7 @@ test('Владелец: диагностика, фильтры аудита и �
  await page.getByRole('button',{name:'Цены Steam',exact:true}).click();
  const steamPanel=page.getByRole('region',{name:'Управление ценами Steam'});
  await expect(steamPanel.getByRole('heading',{name:'Покрытие котировок'})).toBeVisible();
+ await expect(steamPanel.getByRole('button',{name:'Загрузить цены'})).toBeVisible();
  await expect(steamPanel.locator('.steam-case-row')).toHaveCount(2);
  await steamPanel.getByLabel('Поиск кейса в покрытии').fill('Контрольный');
  await expect(steamPanel.locator('.steam-case-row')).toHaveCount(1);
@@ -227,6 +228,10 @@ test('Новые рабочие панели: параметры, последо
  await expect(setup.getByRole('button',{name:'5',exact:true})).toHaveAttribute('aria-pressed','true');
  await expect(setup.getByRole('button',{name:/Открыть · 5,00/})).toBeEnabled();
  await setup.getByLabel('Без анимации').uncheck();
+ await expect(setup.getByLabel('Звук открытия')).toBeChecked();
+ await setup.getByLabel('Звук открытия').uncheck();
+ await expect(setup.getByLabel('Звук открытия')).not.toBeChecked();
+ await setup.getByLabel('Звук открытия').check();
  await setup.getByRole('button',{name:/Открыть ·/}).click();
  const open=page.getByRole('dialog',{name:'Результат открытия'});
  const presentation=open.getByRole('region',{name:'Просмотр сохранённого результата'});
