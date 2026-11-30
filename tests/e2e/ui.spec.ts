@@ -163,7 +163,7 @@ test('Владелец: диагностика, фильтры аудита и �
  await expect(steamPanel.locator('.steam-case-row')).toHaveCount(1);
  await steamPanel.getByRole('button',{name:'Выбрать кейс для импорта: Контрольный контейнер'}).click();
  await expect(steamPanel.getByLabel('Область импорта')).toHaveValue('case-contents');
- await expect(steamPanel.getByLabel('Кейс для импорта')).toHaveValue('case-control');
+ await expect(steamPanel.getByLabel('Кейс для импорта',{exact:true})).toHaveValue('case-control');
  await steamPanel.getByLabel('Лимит запросов Steam').fill('201');
  await expect(steamPanel.getByRole('button',{name:'Начать пакет'})).toBeDisabled();
  await expect(steamPanel.getByRole('button',{name:'Остановить пакет'})).toBeDisabled();
